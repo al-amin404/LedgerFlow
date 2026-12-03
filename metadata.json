@@ -1,0 +1,6 @@
+{
+  "name": "LedgerFlow",
+  "description": "Personal budget, multi-wallet expense, savings, loan, and dues tracker with real-time cloud sync, monthly spending insights, financial report exports, dark mode, and biometric security.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

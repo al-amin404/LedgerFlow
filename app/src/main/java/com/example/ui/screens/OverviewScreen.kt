@@ -1,0 +1,789 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CloudDone
+import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.Handshake
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.NightsStay
+import androidx.compose.material.icons.rounded.PieChart
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.WbSunny
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.R
+import com.example.data.local.entity.WalletEntity
+import com.example.data.model.WalletType
+import com.example.ui.components.DailyCumulativeLineChart
+import com.example.ui.components.FinanceIcons
+import com.example.ui.theme.LocalFinanceColors
+import com.example.ui.theme.MonoFigureLarge
+import com.example.ui.theme.MonoFigureMedium
+import com.example.ui.theme.MonoFigureSmall
+import com.example.ui.viewmodel.LedgerUiState
+import com.example.util.FinanceFormatters
+import java.util.Calendar
+
+@Composable
+fun OverviewScreen(
+    state: LedgerUiState,
+    onOpenSettings: () -> Unit,
+    onOpenWalletSettings: () -> Unit,
+    onOpenInsights: () -> Unit,
+    onOpenLoans: () -> Unit,
+    onOpenCategorySettings: () -> Unit,
+    onEditUserName: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val financeColors = LocalFinanceColors.current
+    val currency = state.preferences.currencySymbol
+    val pagerState = rememberPagerState(pageCount = { 2 })
+    var trendMode by remember { mutableIntStateOf(0) } // 0 = Week, 1 = Month
+
+    Box(
+        contentAlignment = Alignment.TopCenter,
+        modifier = modifier.fillMaxSize()
+    ) {
+        LazyColumn(
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 104.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 720.dp)
+        ) {
+            // Top Brand Header
+            item {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Image(
+                            painter = painterResource(id = R.drawable.ic_ledgerflow_mark_1796240438494),
+                            contentDescription = "LedgerFlow mark",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                        )
+                        Text(
+                            text = "LedgerFlow",
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        val isDriveConnected = state.preferences.connectedDriveEmail != null
+                        IconButton(
+                            onClick = onOpenSettings,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("header_sync_button")
+                        ) {
+                            Box {
+                                Icon(
+                                    imageVector = if (state.preferences.biometricLockEnabled) {
+                                        Icons.Rounded.Lock
+                                    } else if (isDriveConnected) {
+                                        Icons.Rounded.CloudDone
+                                    } else {
+                                        Icons.Rounded.CloudOff
+                                    },
+                                    contentDescription = "Sync and security status",
+                                    tint = MaterialTheme.colorScheme.onBackground
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(9.dp)
+                                        .align(Alignment.TopEnd)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (isDriveConnected) financeColors.income
+                                            else MaterialTheme.colorScheme.primary
+                                        )
+                                )
+                            }
+                        }
+
+                        IconButton(
+                            onClick = onOpenSettings,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("header_settings_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Settings,
+                                contentDescription = "Open Settings",
+                                tint = MaterialTheme.colorScheme.onBackground
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Swipeable Dark Balance Hero Card
+            item {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    HorizontalPager(
+                        state = pagerState,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { page ->
+                        when (page) {
+                            0 -> BalanceHeroCard(
+                                state = state,
+                                currency = currency,
+                                heroColor = financeColors.heroCard,
+                                incomeColor = financeColors.income,
+                                expenseColor = financeColors.expense,
+                                onEditUserName = onEditUserName
+                            )
+                            else -> VaultSummaryHeroCard(
+                                state = state,
+                                currency = currency,
+                                heroColor = financeColors.heroCard,
+                                incomeColor = financeColors.income,
+                                expenseColor = financeColors.expense,
+                                onOpenLoans = onOpenLoans
+                            )
+                        }
+                    }
+
+                    // Pager Dots
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        repeat(2) { idx ->
+                            val active = pagerState.currentPage == idx
+                            Box(
+                                modifier = Modifier
+                                    .height(7.dp)
+                                    .width(if (active) 18.dp else 7.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (active) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.outline
+                                    )
+                            )
+                        }
+                    }
+                }
+            }
+
+            // My Wallets Section
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "My Wallets",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        TextButton(
+                            onClick = onOpenWalletSettings,
+                            modifier = Modifier.testTag("manage_wallets_button")
+                        ) {
+                            Text("Manage")
+                        }
+                    }
+
+                    if (state.wallets.isEmpty()) {
+                        Card(
+                            shape = RoundedCornerShape(18.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            border = BorderStroke(1.dp, financeColors.cardBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AccountBalanceWallet,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Column {
+                                        Text("No wallets yet", style = MaterialTheme.typography.titleSmall)
+                                        Text(
+                                            text = "Add Cash, MFS, or Bank accounts",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                                Button(
+                                    onClick = onOpenWalletSettings,
+                                    modifier = Modifier.testTag("empty_create_wallet_button")
+                                ) {
+                                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Add")
+                                }
+                            }
+                        }
+                    } else if (state.wallets.size <= 2) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            state.wallets.forEach { wallet ->
+                                DarkWalletMiniCard(
+                                    wallet = wallet,
+                                    currency = currency,
+                                    cardColor = financeColors.heroCard,
+                                    onClick = onOpenWalletSettings,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    } else {
+                        LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            items(state.wallets, key = { it.id }) { wallet ->
+                                DarkWalletMiniCard(
+                                    wallet = wallet,
+                                    currency = currency,
+                                    cardColor = financeColors.heroCard,
+                                    onClick = onOpenWalletSettings,
+                                    modifier = Modifier.width(172.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3-Tile Quick Tools Row (Functional shortcuts, no unrequested AI features)
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Quick Tools",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Text(
+                                text = "Local & Drive",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        QuickToolTile(
+                            label = "Budgets",
+                            icon = Icons.Rounded.PieChart,
+                            onClick = onOpenInsights,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("tool_budgets")
+                        )
+                        QuickToolTile(
+                            label = "Categories",
+                            icon = Icons.Rounded.AccountBalanceWallet,
+                            onClick = onOpenCategorySettings,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("tool_categories")
+                        )
+                        QuickToolTile(
+                            label = "Export",
+                            icon = Icons.Rounded.FileDownload,
+                            onClick = onOpenInsights,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("tool_export")
+                        )
+                    }
+                }
+            }
+
+            // Daily Spend Trend Card
+            item {
+                Card(
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, financeColors.cardBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(18.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column {
+                                Text(
+                                    text = "Daily Spend Trend",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                val trendTotal = if (trendMode == 0) state.weeklySpendTotalCents else state.monthlyExpenseCents
+                                Text(
+                                    text = "Total: ${FinanceFormatters.formatCents(trendTotal, currency)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant
+                            ) {
+                                Row(modifier = Modifier.padding(3.dp)) {
+                                    listOf("Week", "Month").forEachIndexed { idx, label ->
+                                        val selected = trendMode == idx
+                                        Surface(
+                                            shape = RoundedCornerShape(16.dp),
+                                            color = if (selected) financeColors.heroCard else Color.Transparent,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(16.dp))
+                                                .clickable { trendMode = idx }
+                                        ) {
+                                            Text(
+                                                text = label,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+                        DailyCumulativeLineChart(
+                            points = if (trendMode == 0) state.weeklyDailySpend else state.dailyCumulativeSpend,
+                            totalBudgetLimitCents = if (trendMode == 0) 0L else state.totalBudgetLimitCents,
+                            currencySymbol = currency
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BalanceHeroCard(
+    state: LedgerUiState,
+    currency: String,
+    heroColor: Color,
+    incomeColor: Color,
+    expenseColor: Color,
+    onEditUserName: () -> Unit
+) {
+    val hour = remember { Calendar.getInstance().get(Calendar.HOUR_OF_DAY) }
+    val isDay = hour in 6..17
+
+    Card(
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = heroColor),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Canvas(modifier = Modifier.matchParentSize()) {
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.04f),
+                    radius = size.height * 0.65f,
+                    center = Offset(size.width * 0.85f, size.height * 0.72f)
+                )
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.03f),
+                    radius = size.height * 0.45f,
+                    center = Offset(size.width * 0.65f, size.height * 0.9f)
+                )
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Total Balance",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Color.White.copy(alpha = 0.78f)
+                    )
+
+                    Column(
+                        horizontalAlignment = Alignment.End,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = onEditUserName)
+                            .padding(2.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = FinanceFormatters.greetingForHour(hour),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.72f)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Icon(
+                                imageVector = if (isDay) Icons.Rounded.WbSunny else Icons.Rounded.NightsStay,
+                                contentDescription = null,
+                                tint = Color.White.copy(alpha = 0.85f),
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = state.preferences.userName,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Icon(
+                                imageVector = Icons.Rounded.Edit,
+                                contentDescription = "Edit display name",
+                                tint = Color.White.copy(alpha = 0.6f),
+                                modifier = Modifier.size(12.dp)
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = FinanceFormatters.formatCents(state.totalNetWorthCents, currency),
+                    style = MonoFigureLarge.copy(fontSize = 30.sp),
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
+                )
+
+                Spacer(modifier = Modifier.height(18.dp))
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(24.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Income",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.7f)
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = FinanceFormatters.formatCents(state.monthlyIncomeCents, currency),
+                            style = MonoFigureSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = incomeColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Expense",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.7f)
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = FinanceFormatters.formatCents(state.monthlyExpenseCents, currency),
+                            style = MonoFigureSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = expenseColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VaultSummaryHeroCard(
+    state: LedgerUiState,
+    currency: String,
+    heroColor: Color,
+    incomeColor: Color,
+    expenseColor: Color,
+    onOpenLoans: () -> Unit
+) {
+    val totalSavings = state.savingsGoals.sumOf { it.savedCents }
+    Card(
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = heroColor),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpenLoans)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(20.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "Savings & Loans Vault",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Color.White.copy(alpha = 0.78f)
+                )
+                Icon(
+                    imageVector = Icons.Rounded.Handshake,
+                    contentDescription = null,
+                    tint = Color.White.copy(alpha = 0.8f),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = FinanceFormatters.formatCents(totalSavings, currency),
+                style = MonoFigureLarge.copy(fontSize = 30.sp),
+                fontWeight = FontWeight.Bold,
+                color = Color.White
+            )
+            Spacer(modifier = Modifier.height(18.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(24.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Receivable",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.7f)
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = FinanceFormatters.formatCents(state.totalReceivableCents, currency),
+                        style = MonoFigureSmall,
+                        color = incomeColor
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Payable",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.7f)
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = FinanceFormatters.formatCents(state.totalPayableCents, currency),
+                        style = MonoFigureSmall,
+                        color = expenseColor
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DarkWalletMiniCard(
+    wallet: WalletEntity,
+    currency: String,
+    cardColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val walletType = WalletType.fromRaw(wallet.type)
+    val accent = Color(wallet.colorHex)
+
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = cardColor,
+        modifier = modifier
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp)
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(accent.copy(alpha = 0.22f))
+            ) {
+                Icon(
+                    imageVector = FinanceIcons.walletIcon(walletType),
+                    contentDescription = walletType.label,
+                    tint = accent,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = wallet.name,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = FinanceFormatters.formatCents(wallet.balanceCents, currency),
+                    style = MonoFigureSmall,
+                    color = if (wallet.balanceCents < 0) MaterialTheme.colorScheme.error else Color.White.copy(alpha = 0.9f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickToolTile(
+    label: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val financeColors = LocalFinanceColors.current
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = financeColors.cardElevated,
+        border = BorderStroke(1.dp, financeColors.cardBorder),
+        modifier = modifier
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(onClick = onClick)
+            .minimumInteractiveComponentSize()
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier.padding(vertical = 16.dp, horizontal = 8.dp)
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.primaryContainer)
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
