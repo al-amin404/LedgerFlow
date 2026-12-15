@@ -433,6 +433,149 @@ class ExampleUnitTest {
         assertEquals("SAVINGS", decodedLegacy.savingsGoals.single().iconKey)
         assertEquals("", decodedLegacy.savingsGoals.single().note)
     }
+
+    @Test
+    fun `drive auth error classification covers access denied, network, and fallback`() {
+        val accessDenied = GoogleDriveBackupManager.classifyAuthFailure(
+            statusCode = 12500,
+            rawMessage = "",
+            fallback = "fallback"
+        )
+        assertTrue(accessDenied is DriveAuthOutcome.ConfigurationError)
+        assertEquals(
+            DriveAuthErrorKind.API_ACCESS_DENIED,
+            (accessDenied as DriveAuthOutcome.ConfigurationError).kind
+        )
+
+        val driveApiBlocked = GoogleDriveBackupManager.classifyAuthFailure(
+            statusCode = null,
+            rawMessage = "Google Drive API has not been used in project",
+            fallback = "fallback"
+        )
+        assertTrue(driveApiBlocked is DriveAuthOutcome.ConfigurationError)
+        assertEquals(
+            DriveAuthErrorKind.API_ACCESS_DENIED,
+            (driveApiBlocked as DriveAuthOutcome.ConfigurationError).kind
+        )
+
+        val networkErr = GoogleDriveBackupManager.classifyAuthFailure(
+            statusCode = CommonStatusCodes.NETWORK_ERROR,
+            rawMessage = "",
+            fallback = "fallback"
+        )
+        assertTrue(networkErr is DriveAuthOutcome.Failed)
+        assertTrue((networkErr as DriveAuthOutcome.Failed).message.contains("Network error"))
+
+        val fallbackErr = GoogleDriveBackupManager.classifyAuthFailure(
+            statusCode = null,
+            rawMessage = "   ",
+            fallback = "Custom fallback"
+        )
+        assertEquals(DriveAuthOutcome.Failed("Custom fallback"), fallbackErr)
+    }
+
+    @Test
+    fun `sync decision handles clean state and blank remote device id`() {
+        val remote = LedgerFlowBackupSnapshot(
+            exportedAtMillis = 2000L,
+            sourceDeviceId = "",
+            sourceDeviceName = "Other Phone",
+            currencySymbol = "$",
+            wallets = emptyList(),
+            transactions = emptyList(),
+            budgets = emptyList(),
+            savingsGoals = emptyList(),
+            loansDues = emptyList()
+        )
+
+        assertEquals(
+            com.example.cloud.SyncDecision.AlreadyInSync,
+            GoogleDriveBackupManager.evaluateSyncDecision(
+                hasLocalUnsyncedChanges = false,
+                lastSyncedCloudExportMillis = 2000L,
+                localDeviceId = "device-a",
+                remote = remote
+            )
+        )
+
+        val blankDeviceConflict = GoogleDriveBackupManager.evaluateSyncDecision(
+            hasLocalUnsyncedChanges = true,
+            lastSyncedCloudExportMillis = 1000L,
+            localDeviceId = "device-a",
+            remote = remote
+        )
+        assertTrue(blankDeviceConflict is com.example.cloud.SyncDecision.Conflict)
+    }
+
+    @Test
+    fun `csv export escapes quotes and filters by monthKey`() {
+        val janCal = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.JANUARY, 15, 10, 0, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val febCal = java.util.Calendar.getInstance().apply {
+            set(2026, java.util.Calendar.FEBRUARY, 2, 10, 0, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val wallet = WalletEntity(id = 1L, name = "Wallet \"Primary\"", type = WalletType.CASH.name, balanceCents = 100_00L, colorHex = 0xFF0B6E4F)
+        val janTx = TransactionEntity(
+            id = 1L,
+            walletId = 1L,
+            type = TransactionType.EXPENSE.name,
+            category = "Food",
+            amountCents = 25_00L,
+            note = "Lunch, \"special\"",
+            timestampMillis = janCal.timeInMillis
+        )
+        val febTx = TransactionEntity(
+            id = 2L,
+            walletId = 1L,
+            type = TransactionType.EXPENSE.name,
+            category = "Travel",
+            amountCents = 99_00L,
+            note = "February only",
+            timestampMillis = febCal.timeInMillis
+        )
+        val janBudget = BudgetEntity(id = 1L, category = "Food", monthKey = "2026-01", limitCents = 200_00L)
+        val febBudget = BudgetEntity(id = 2L, category = "Travel", monthKey = "2026-02", limitCents = 300_00L)
+
+        val csv = ReportExporter.buildCsvContent(
+            monthKey = "2026-01",
+            currencySymbol = "$",
+            wallets = listOf(wallet),
+            transactions = listOf(janTx, febTx),
+            budgets = listOf(janBudget, febBudget),
+            goals = emptyList(),
+            loans = emptyList()
+        )
+        assertTrue(csv.contains("\"Wallet \"\"Primary\"\"\""))
+        assertTrue(csv.contains("\"Lunch, \"\"special\"\"\""))
+        assertTrue(!csv.contains("February only"))
+        assertTrue(!csv.contains("Travel"))
+    }
+
+    @Test
+    fun `formatter edge cases for amounts, fees, dates, and greetings work`() {
+        assertEquals(0L, FinanceFormatters.computeTransferFeeCents(null, 100_00L))
+        val wallet = WalletEntity(name = "bKash", type = WalletType.MFS.name, balanceCents = 0L, colorHex = 0L, feeType = FeeType.PERCENT.name, feeValue = 1.5)
+        assertEquals(0L, FinanceFormatters.computeTransferFeeCents(wallet, 0L))
+        assertEquals(0L, FinanceFormatters.computeTransferFeeCents(wallet, -100L))
+
+        assertEquals(null, FinanceFormatters.parseAmountToCents(""))
+        assertEquals(null, FinanceFormatters.parseAmountToCents("-10"))
+        assertEquals(null, FinanceFormatters.parseAmountToCents("abc"))
+        assertEquals(null, FinanceFormatters.evaluateAmountExpression("10-25"))
+
+        assertEquals("2027-01", FinanceFormatters.shiftMonthKey("2026-12", 1))
+        assertEquals("2025-12", FinanceFormatters.shiftMonthKey("2026-01", -1))
+        assertEquals(29, FinanceFormatters.daysInMonth("2024-02"))
+        assertEquals(28, FinanceFormatters.daysInMonth("2026-02"))
+
+        assertEquals("Good Morning", FinanceFormatters.greetingForHour(8))
+        assertEquals("Good Afternoon", FinanceFormatters.greetingForHour(14))
+        assertEquals("Good Evening", FinanceFormatters.greetingForHour(19))
+        assertEquals("Good Night", FinanceFormatters.greetingForHour(23))
+    }
 }
 
 
