@@ -1,6 +1,5 @@
 <resources>
     <string name="app_name">HisabBee</string>
-    <string name="google_oauth_web_client_id">19604324727-kft9g4ukvt715im0d0d67t066kl9vv2g.apps.googleusercontent.com</string>
     <string name="nav_overview">Overview</string>
     <string name="nav_wallets">Wallets</string>
     <string name="nav_insights">Insights</string>

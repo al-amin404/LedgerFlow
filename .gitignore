@@ -15,4 +15,12 @@
 .cxx
 local.properties
 .env
+.env.*
+!.env.example
+firebase-applet-config.json
+firebase_applet_config.xml
+google-services.json
+*.jks
+*.keystore
 debug.keystore
+/public/assets/aistudio
