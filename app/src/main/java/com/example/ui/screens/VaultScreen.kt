@@ -28,8 +28,8 @@ import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Handshake
-import androidx.compose.material.icons.rounded.Savings
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -42,6 +42,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -81,8 +82,9 @@ private enum class LoanFilterTab(val label: String) {
 fun VaultScreen(
     state: LedgerUiState,
     onAddSavingsGoal: () -> Unit,
+    onEditGoal: (SavingsGoalEntity) -> Unit,
     onContributeGoal: (SavingsGoalEntity) -> Unit,
-    onDeleteGoal: (Long) -> Unit,
+    onManageGoal: (SavingsGoalEntity) -> Unit,
     onAddLoanDue: () -> Unit,
     onRecordLoanPayment: (LoanDueEntity) -> Unit,
     onDeleteLoanDue: (Long) -> Unit,
@@ -91,10 +93,12 @@ fun VaultScreen(
     var selectedSection by remember { mutableIntStateOf(0) } // 0 = Loans & Ledger, 1 = Savings Goals
     var loanSearch by remember { mutableStateOf("") }
     var loanFilter by remember { mutableStateOf(LoanFilterTab.ALL) }
+    var goalFilter by remember { mutableStateOf(GoalFilterTab.ALL) }
+    var pendingDeleteLoan by remember { mutableStateOf<LoanDueEntity?>(null) }
 
     val currency = state.preferences.currencySymbol
     val financeColors = LocalFinanceColors.current
-    val walletMap = remember(state.wallets) { state.wallets.associateBy { it.id } }
+    val walletMap = remember(state.allWallets) { state.allWallets.associateBy { it.id } }
     val activeLoanCount = remember(state.loansDues) {
         state.loansDues.count { it.status != LoanStatus.SETTLED.name }
     }
@@ -391,138 +395,103 @@ fun VaultScreen(
                     }
                 } else {
                     items(filteredLoans, key = { it.id }) { loan ->
-                        val walletName = loan.walletId?.let { walletMap[it]?.name }
+                        val walletName = loan.walletId?.let { wid ->
+                            walletMap[wid]?.let { w -> if (w.isArchived) "${w.name} (Archived)" else w.name }
+                        }
                         LoanDueCard(
                             loan = loan,
                             linkedWalletName = if (loan.affectWallet) walletName else null,
                             currencySymbol = currency,
                             onRecordPayment = { onRecordLoanPayment(loan) },
-                            onDelete = { onDeleteLoanDue(loan.id) }
+                            onDelete = { pendingDeleteLoan = loan }
                         )
                     }
                 }
             } else {
-                val totalSaved = state.savingsGoals.sumOf { it.savedCents }
-                val totalTarget = state.savingsGoals.sumOf { it.targetCents }
+                val filteredGoals = when (goalFilter) {
+                    GoalFilterTab.ALL -> state.savingsGoals
+                    GoalFilterTab.IN_PROGRESS -> state.savingsGoals.filter { it.savedCents < it.targetCents || it.targetCents <= 0L }
+                    GoalFilterTab.ACHIEVED -> state.savingsGoals.filter { it.targetCents > 0L && it.savedCents >= it.targetCents }
+                }
                 item {
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = financeColors.heroCard,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(18.dp)
-                        ) {
-                            Column {
-                                Text(
-                                    text = "Total Saved Across Goals",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = Color.White.copy(alpha = 0.72f)
-                                )
-                                Text(
-                                    text = FinanceFormatters.formatCents(totalSaved, currency),
-                                    style = MonoFigureMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = financeColors.income
-                                )
-                            }
-                            Text(
-                                text = "Target ${FinanceFormatters.formatCents(totalTarget, currency)}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = Color.White.copy(alpha = 0.85f)
-                            )
-                        }
-                    }
+                    SavingsGoalsSummaryCard(
+                        goals = state.savingsGoals,
+                        currencySymbol = currency
+                    )
                 }
 
-                if (state.savingsGoals.isEmpty()) {
+                item {
+                    GoalFilterPillsRow(
+                        goals = state.savingsGoals,
+                        selectedTab = goalFilter,
+                        onSelectTab = { goalFilter = it }
+                    )
+                }
+
+                if (filteredGoals.isEmpty()) {
                     item {
-                        EmptyVaultCard(
-                            icon = Icons.Rounded.Savings,
-                            title = "No savings goals yet",
-                            body = "Create targets for an emergency fund, travel, or major purchase and contribute from any wallet."
+                        EmptyGoalsCard(
+                            selectedTab = goalFilter,
+                            hasAnyGoals = state.savingsGoals.isNotEmpty(),
+                            onAddGoal = onAddSavingsGoal
                         )
                     }
                 } else {
-                    items(state.savingsGoals, key = { it.id }) { goal ->
-                        SavingsGoalCard(
+                    items(filteredGoals, key = { it.id }) { goal ->
+                        RichSavingsGoalCard(
                             goal = goal,
                             currencySymbol = currency,
-                            onContribute = { onContributeGoal(goal) },
-                            onDelete = { onDeleteGoal(goal.id) }
+                            onEdit = { onEditGoal(goal) },
+                            onAddFunds = { onContributeGoal(goal) },
+                            onManage = { onManageGoal(goal) }
                         )
                     }
                 }
             }
         }
     }
-}
 
-@Composable
-private fun SavingsGoalCard(
-    goal: SavingsGoalEntity,
-    currencySymbol: String,
-    onContribute: () -> Unit,
-    onDelete: () -> Unit
-) {
-    val financeColors = LocalFinanceColors.current
-    val ratio = if (goal.targetCents > 0L) (goal.savedCents.toFloat() / goal.targetCents.toFloat()) else 0f
-    val accent = Color(goal.colorHex)
-
-    Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, financeColors.cardBorder),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(goal.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text(
-                        text = "${FinanceFormatters.formatCents(goal.savedCents, currencySymbol)} / ${FinanceFormatters.formatCents(goal.targetCents, currencySymbol)}",
-                        style = MonoFigureSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+    pendingDeleteLoan?.let { loan ->
+        val amountFormatted = FinanceFormatters.formatCents(loan.principalCents, currency)
+        AlertDialog(
+            onDismissRequest = { pendingDeleteLoan = null },
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.DeleteOutline,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error
+                )
+            },
+            title = { Text("Delete Loan Entry?") },
+            text = {
+                Text(
+                    text = "Delete the loan record for '${loan.counterparty}' ($amountFormatted)? Existing wallet transactions will not be removed.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteLoanDue(loan.id)
+                        pendingDeleteLoan = null
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier.testTag("confirm_delete_loan_button")
+                ) {
+                    Text("Delete")
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    FilledTonalButton(onClick = onContribute) { Text("Add") }
-                    IconButton(onClick = onDelete, modifier = Modifier.size(36.dp)) {
-                        Icon(
-                            Icons.Rounded.DeleteOutline,
-                            contentDescription = "Delete savings goal",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteLoan = null }) {
+                    Text("Cancel")
                 }
             }
-            Spacer(modifier = Modifier.height(10.dp))
-            LinearProgressIndicator(
-                progress = { ratio.coerceIn(0f, 1f) },
-                color = accent,
-                trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(8.dp)
-                    .clip(RoundedCornerShape(6.dp))
-            )
-            Spacer(modifier = Modifier.height(4.dp))
-            Text(
-                text = "${(ratio * 100f).roundToInt().coerceIn(0, 999)}% complete",
-                style = MaterialTheme.typography.labelSmall,
-                color = accent
-            )
-        }
+        )
     }
+
 }
 
 @Composable

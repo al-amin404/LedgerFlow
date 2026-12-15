@@ -12,11 +12,14 @@ import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.Category
 import androidx.compose.material.icons.rounded.ChildCare
 import androidx.compose.material.icons.rounded.CreditCard
+import androidx.compose.material.icons.rounded.DirectionsBike
 import androidx.compose.material.icons.rounded.DirectionsBus
 import androidx.compose.material.icons.rounded.DirectionsCar
+import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Fastfood
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FitnessCenter
+import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Flight
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Laptop
@@ -81,6 +84,9 @@ object FinanceIcons {
         "ALLOWANCE" to Icons.Rounded.Payments,
         "GIFT" to Icons.Rounded.CardGiftcard,
         "SAVINGS" to Icons.Rounded.Savings,
+        "TROPHY" to Icons.Rounded.EmojiEvents,
+        "FLAG" to Icons.Rounded.Flag,
+        "BIKE" to Icons.Rounded.DirectionsBike,
         "BANK" to Icons.Rounded.AccountBalance,
         "EDUCATION" to Icons.Rounded.School,
         "BOOKS" to Icons.Rounded.MenuBook,
@@ -94,6 +100,23 @@ object FinanceIcons {
         "PHOTOGRAPHY" to Icons.Rounded.CameraAlt,
         "STAR" to Icons.Rounded.Star,
         "OTHER" to Icons.Rounded.MoreHoriz
+    )
+
+    val goalIconKeys = listOf(
+        "SAVINGS",
+        "TROPHY",
+        "PHONE",
+        "FREELANCE",
+        "TRAVEL",
+        "BIKE",
+        "TRANSPORT",
+        "HOME",
+        "EDUCATION",
+        "HEALTH",
+        "SHOPPING",
+        "GIFT",
+        "FLAG",
+        "STAR"
     )
 
     fun categoryIcon(key: String): ImageVector {

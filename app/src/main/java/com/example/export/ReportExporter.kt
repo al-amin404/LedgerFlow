@@ -60,7 +60,7 @@ object ReportExporter {
         val expense = monthTxs.filter { it.type == TransactionType.EXPENSE.name }.sumOf { it.amountCents }
 
         return buildString {
-            appendLine("LedgerFlow Financial Report - ${FinanceFormatters.formatMonthLabel(monthKey)}")
+            appendLine("HisabBee Financial Report - ${FinanceFormatters.formatMonthLabel(monthKey)}")
             appendLine("Generated At,${csvEscape(FinanceFormatters.formatDateTime(System.currentTimeMillis()))}")
             appendLine("Monthly Income,${csvEscape(FinanceFormatters.formatCents(income, currencySymbol))}")
             appendLine("Monthly Expense,${csvEscape(FinanceFormatters.formatCents(expense, currencySymbol))}")
@@ -135,7 +135,7 @@ object ReportExporter {
         loans: List<LoanDueEntity>
     ): Uri = withContext(Dispatchers.IO) {
         val content = buildCsvContent(monthKey, currencySymbol, wallets, transactions, budgets, goals, loans)
-        val file = File(exportsDir(context), "LedgerFlow_Report_$monthKey.csv")
+        val file = File(exportsDir(context), "HisabBee_Report_$monthKey.csv")
         file.writeText(content)
         FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
     }
@@ -167,7 +167,7 @@ object ReportExporter {
         goals: List<SavingsGoalEntity>,
         loans: List<LoanDueEntity>
     ): Uri = withContext(Dispatchers.IO) {
-        val file = File(exportsDir(context), "LedgerFlow_Statement_$monthKey.pdf")
+        val file = File(exportsDir(context), "HisabBee_Statement_$monthKey.pdf")
         FileOutputStream(file).use { out ->
             writePdfToStream(out, monthKey, currencySymbol, wallets, transactions, budgets, goals, loans)
         }
@@ -246,7 +246,7 @@ object ReportExporter {
             }
         }
 
-        canvas.drawText("LedgerFlow Financial Statement", margin, y, titlePaint)
+        canvas.drawText("HisabBee Financial Statement", margin, y, titlePaint)
         y += 18f
         canvas.drawText(
             "Period: ${FinanceFormatters.formatMonthLabel(monthKey)}   |   Generated: ${FinanceFormatters.formatShortDate(System.currentTimeMillis())}",
@@ -373,7 +373,7 @@ object ReportExporter {
         snapshot: LedgerFlowBackupSnapshot
     ): Uri = withContext(Dispatchers.IO) {
         val text = json.encodeToString(snapshot)
-        val file = File(exportsDir(context), "LedgerFlow_Backup_${System.currentTimeMillis()}.json")
+        val file = File(exportsDir(context), "HisabBee_Backup_${System.currentTimeMillis()}.json")
         file.writeText(text)
         FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
     }

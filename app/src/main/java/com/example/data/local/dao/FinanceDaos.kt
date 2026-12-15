@@ -8,6 +8,7 @@ import androidx.room.Update
 import com.example.data.local.entity.BudgetEntity
 import com.example.data.local.entity.CategoryEntity
 import com.example.data.local.entity.LoanDueEntity
+import com.example.data.local.entity.QuickLogPresetEntity
 import com.example.data.local.entity.SavingsGoalEntity
 import com.example.data.local.entity.TransactionEntity
 import com.example.data.local.entity.WalletEntity
@@ -15,11 +16,17 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface WalletDao {
-    @Query("SELECT * FROM wallets WHERE isArchived = 0 ORDER BY createdAtMillis ASC")
+    @Query("SELECT * FROM wallets WHERE isArchived = 0 ORDER BY sortOrder ASC, createdAtMillis ASC, id ASC")
     fun observeActiveWallets(): Flow<List<WalletEntity>>
 
-    @Query("SELECT * FROM wallets ORDER BY createdAtMillis ASC")
+    @Query("SELECT * FROM wallets ORDER BY isArchived ASC, sortOrder ASC, createdAtMillis ASC, id ASC")
+    fun observeAllWallets(): Flow<List<WalletEntity>>
+
+    @Query("SELECT * FROM wallets ORDER BY sortOrder ASC, createdAtMillis ASC, id ASC")
     suspend fun getAllWalletsOnce(): List<WalletEntity>
+
+    @Query("SELECT MAX(sortOrder) FROM wallets")
+    suspend fun getMaxSortOrder(): Int?
 
     @Query("SELECT * FROM wallets WHERE id = :id LIMIT 1")
     suspend fun getWalletById(id: Long): WalletEntity?
@@ -32,6 +39,12 @@ interface WalletDao {
 
     @Update
     suspend fun update(wallet: WalletEntity)
+
+    @Query("UPDATE wallets SET sortOrder = :sortOrder WHERE id = :walletId")
+    suspend fun updateSortOrder(walletId: Long, sortOrder: Int)
+
+    @Query("UPDATE wallets SET isArchived = :archived WHERE id = :walletId")
+    suspend fun setArchived(walletId: Long, archived: Boolean)
 
     @Query("UPDATE wallets SET balanceCents = balanceCents + :deltaCents WHERE id = :walletId")
     suspend fun adjustBalance(walletId: Long, deltaCents: Long)
@@ -65,6 +78,9 @@ interface TransactionDao {
 
     @Query("UPDATE transactions SET category = :newCategory WHERE category = :oldCategory")
     suspend fun renameCategory(oldCategory: String, newCategory: String)
+
+    @Query("SELECT COUNT(*) FROM transactions WHERE walletId = :walletId OR destinationWalletId = :walletId")
+    suspend fun countForWallet(walletId: Long): Int
 
     @Query("DELETE FROM transactions WHERE id = :id")
     suspend fun deleteById(id: Long)
@@ -147,6 +163,9 @@ interface SavingsGoalDao {
     @Update
     suspend fun update(goal: SavingsGoalEntity)
 
+    @Query("SELECT COUNT(*) FROM savings_goals WHERE walletId = :walletId")
+    suspend fun countForWallet(walletId: Long): Int
+
     @Query("DELETE FROM savings_goals WHERE id = :id")
     suspend fun deleteById(id: Long)
 
@@ -174,9 +193,52 @@ interface LoanDueDao {
     @Update
     suspend fun update(loan: LoanDueEntity)
 
+    @Query("SELECT COUNT(*) FROM loans_dues WHERE walletId = :walletId")
+    suspend fun countForWallet(walletId: Long): Int
+
     @Query("DELETE FROM loans_dues WHERE id = :id")
     suspend fun deleteById(id: Long)
 
     @Query("DELETE FROM loans_dues")
     suspend fun clearAll()
 }
+
+@Dao
+interface QuickLogPresetDao {
+    @Query("SELECT * FROM quick_log_presets ORDER BY sortOrder ASC, createdAtMillis ASC, id ASC")
+    fun observeAllPresets(): Flow<List<QuickLogPresetEntity>>
+
+    @Query("SELECT * FROM quick_log_presets ORDER BY sortOrder ASC, createdAtMillis ASC, id ASC")
+    suspend fun getAllPresetsOnce(): List<QuickLogPresetEntity>
+
+    @Query("SELECT COUNT(*) FROM quick_log_presets")
+    suspend fun countPresets(): Int
+
+    @Query("SELECT MAX(sortOrder) FROM quick_log_presets")
+    suspend fun getMaxSortOrder(): Int?
+
+    @Query("SELECT * FROM quick_log_presets WHERE id = :id LIMIT 1")
+    suspend fun getById(id: Long): QuickLogPresetEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insert(preset: QuickLogPresetEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(presets: List<QuickLogPresetEntity>)
+
+    @Update
+    suspend fun update(preset: QuickLogPresetEntity)
+
+    @Query("UPDATE quick_log_presets SET sortOrder = :sortOrder WHERE id = :presetId")
+    suspend fun updateSortOrder(presetId: Long, sortOrder: Int)
+
+    @Query("UPDATE quick_log_presets SET category = :newCategory WHERE category = :oldCategory")
+    suspend fun renameCategory(oldCategory: String, newCategory: String)
+
+    @Query("DELETE FROM quick_log_presets WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM quick_log_presets")
+    suspend fun clearAll()
+}
+

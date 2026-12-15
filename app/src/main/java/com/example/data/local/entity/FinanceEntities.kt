@@ -16,6 +16,7 @@ data class WalletEntity(
     val feeType: String = "PERCENT",
     val feeValue: Double = 0.0,
     val isArchived: Boolean = false,
+    val sortOrder: Int = 0,
     val createdAtMillis: Long = System.currentTimeMillis()
 )
 
@@ -64,6 +65,8 @@ data class SavingsGoalEntity(
     val targetDateMillis: Long? = null,
     val walletId: Long? = null,
     val colorHex: Long = 0xFF0B6E4F,
+    val iconKey: String = "SAVINGS",
+    val note: String = "",
     val createdAtMillis: Long = System.currentTimeMillis()
 )
 
@@ -83,3 +86,17 @@ data class LoanDueEntity(
     val walletId: Long? = null,
     val createdAtMillis: Long = System.currentTimeMillis()
 )
+
+@Serializable
+@Entity(tableName = "quick_log_presets")
+data class QuickLogPresetEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val title: String,
+    val category: String,
+    val type: String = "EXPENSE",
+    val amountCents: Long,
+    val note: String = "",
+    val sortOrder: Int = 0,
+    val createdAtMillis: Long = System.currentTimeMillis()
+)
+

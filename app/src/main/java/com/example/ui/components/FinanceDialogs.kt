@@ -26,13 +26,17 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Cloud
+import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -65,6 +69,7 @@ import com.example.data.model.LoanDirection
 import com.example.data.model.SupportedCurrencies
 import com.example.data.model.TransactionType
 import com.example.ui.theme.WalletSwatches
+import com.example.ui.viewmodel.SyncConflictState
 import com.example.util.FinanceFormatters
 import java.util.Locale
 
@@ -791,3 +796,142 @@ fun RestoreConfirmationDialog(
         }
     )
 }
+
+@Composable
+fun SyncConflictDialog(
+    conflict: SyncConflictState,
+    onUseCloudVersion: () -> Unit,
+    onKeepThisDevice: () -> Unit,
+    onSaveJsonFirst: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val remote = conflict.remote
+    val remoteSource = remote.sourceDeviceName.ifBlank { "Another device" }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Rounded.WarningAmber,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.error
+            )
+        },
+        title = { Text("Sync Conflict Detected") },
+        text = {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState())
+            ) {
+                Text(
+                    text = "Both this device and Google Drive have unsynced changes. Choose which copy to keep:",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(12.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(Icons.Rounded.Cloud, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.primary)
+                            Text(
+                                text = "Google Drive ($remoteSource)",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        Text(
+                            text = "Updated ${FinanceFormatters.formatDateTime(remote.exportedAtMillis)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "${remote.wallets.size} wallets • ${remote.transactions.size} entries • ${remote.loansDues.size} loans",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(12.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(Icons.Rounded.PhoneAndroid, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Text(
+                                text = "This Device",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        if (conflict.localLastEditMillis > 0L) {
+                            Text(
+                                text = "Edited ${FinanceFormatters.formatDateTime(conflict.localLastEditMillis)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Text(
+                            text = "${conflict.localWalletCount} wallets • ${conflict.localTransactionCount} entries • ${conflict.localLoanCount} loans",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Button(
+                        onClick = onUseCloudVersion,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("conflict_use_cloud_button")
+                    ) {
+                        Text("Use Cloud Version")
+                    }
+                    OutlinedButton(
+                        onClick = onKeepThisDevice,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("conflict_keep_local_button")
+                    ) {
+                        Text("Keep This Device & Upload")
+                    }
+                    TextButton(
+                        onClick = onSaveJsonFirst,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("conflict_export_json_button")
+                    ) {
+                        Text("Save Local JSON First")
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Decide Later") }
+        }
+    )
+}
+

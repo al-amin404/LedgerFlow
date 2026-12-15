@@ -259,7 +259,7 @@ fun DriveSetupDiagnosticSheet(
                     SetupChecklistStep(
                         stepNumber = 1,
                         title = "Select or create your Google Cloud project",
-                        body = "Open Google Cloud Console and select the project you want to use for LedgerFlow backups."
+                        body = "Open Google Cloud Console and select the project you want to use for HisabBee backups."
                     )
                     SetupChecklistStep(
                         stepNumber = 2,

@@ -81,7 +81,7 @@ fun HistoryScreen(
 ) {
     val financeColors = LocalFinanceColors.current
     val currency = state.preferences.currencySymbol
-    val walletMap = remember(state.wallets) { state.wallets.associateBy { it.id } }
+    val walletMap = remember(state.allWallets) { state.allWallets.associateBy { it.id } }
 
     var periodMenuExpanded by remember { mutableStateOf(false) }
     var showAdvancedFilterSheet by remember { mutableStateOf(false) }
@@ -396,7 +396,7 @@ fun HistoryScreen(
 
     if (showAdvancedFilterSheet) {
         AdvancedFiltersSheet(
-            wallets = state.wallets,
+            wallets = state.allWallets,
             categories = state.categories,
             currencySymbol = currency,
             initialWalletId = state.selectedWalletFilterId,

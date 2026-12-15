@@ -32,15 +32,18 @@ import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.CloudOff
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.Flag
 import androidx.compose.material.icons.rounded.Handshake
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.PieChart
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -83,9 +86,11 @@ import java.util.Calendar
 fun OverviewScreen(
     state: LedgerUiState,
     onOpenSettings: () -> Unit,
+    onSyncNow: () -> Unit,
     onOpenWalletSettings: () -> Unit,
     onOpenInsights: () -> Unit,
     onOpenLoans: () -> Unit,
+    onOpenGoals: () -> Unit,
     onOpenCategorySettings: () -> Unit,
     onEditUserName: () -> Unit,
     modifier: Modifier = Modifier
@@ -115,29 +120,88 @@ fun OverviewScreen(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
                     ) {
                         Image(
                             painter = painterResource(id = R.drawable.ic_ledgerflow_mark_1796240438494),
-                            contentDescription = "LedgerFlow mark",
+                            contentDescription = "HisabBee mark",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
-                                .size(34.dp)
+                                .size(32.dp)
                                 .clip(RoundedCornerShape(10.dp))
                         )
                         Text(
-                            text = "LedgerFlow",
-                            style = MaterialTheme.typography.headlineSmall,
+                            text = "HisabBee",
+                            style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onBackground
+                            color = MaterialTheme.colorScheme.onBackground,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         val isDriveConnected = state.preferences.connectedDriveEmail != null
+                        val hasConflict = state.pendingSyncConflict != null
+                        val hasPending = state.preferences.hasPendingLocalChanges
+
+                        Surface(
+                            onClick = onSyncNow,
+                            enabled = !state.isDriveBusy,
+                            shape = RoundedCornerShape(20.dp),
+                            color = when {
+                                hasConflict -> financeColors.expense.copy(alpha = 0.14f)
+                                isDriveConnected -> MaterialTheme.colorScheme.primaryContainer
+                                else -> MaterialTheme.colorScheme.surfaceVariant
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                when {
+                                    hasConflict -> financeColors.expense.copy(alpha = 0.5f)
+                                    isDriveConnected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                                    else -> financeColors.cardBorder
+                                }
+                            ),
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("header_sync_now_button")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                            ) {
+                                if (state.isDriveBusy) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Sync,
+                                        contentDescription = null,
+                                        tint = if (hasConflict) financeColors.expense else MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                                Text(
+                                    text = when {
+                                        state.isDriveBusy -> "Syncing"
+                                        hasConflict -> "Conflict"
+                                        else -> "Sync Now"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (hasConflict) financeColors.expense else MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+
                         IconButton(
                             onClick = onOpenSettings,
                             modifier = Modifier
@@ -146,14 +210,14 @@ fun OverviewScreen(
                         ) {
                             Box {
                                 Icon(
-                                    imageVector = if (state.preferences.biometricLockEnabled) {
+                                    imageVector = if (state.preferences.biometricLockEnabled && !isDriveConnected) {
                                         Icons.Rounded.Lock
                                     } else if (isDriveConnected) {
                                         Icons.Rounded.CloudDone
                                     } else {
                                         Icons.Rounded.CloudOff
                                     },
-                                    contentDescription = "Sync and security status",
+                                    contentDescription = "Cloud sync status",
                                     tint = MaterialTheme.colorScheme.onBackground
                                 )
                                 Box(
@@ -162,8 +226,12 @@ fun OverviewScreen(
                                         .align(Alignment.TopEnd)
                                         .clip(CircleShape)
                                         .background(
-                                            if (isDriveConnected) financeColors.income
-                                            else MaterialTheme.colorScheme.primary
+                                            when {
+                                                hasConflict -> financeColors.expense
+                                                isDriveConnected && hasPending -> financeColors.warning
+                                                isDriveConnected -> financeColors.income
+                                                else -> MaterialTheme.colorScheme.primary
+                                            }
                                         )
                                 )
                             }
@@ -361,9 +429,17 @@ fun OverviewScreen(
                     }
 
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
+                        QuickToolTile(
+                            label = "Goals",
+                            icon = Icons.Rounded.Flag,
+                            onClick = onOpenGoals,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("tool_goals")
+                        )
                         QuickToolTile(
                             label = "Budgets",
                             icon = Icons.Rounded.PieChart,
@@ -759,7 +835,7 @@ private fun QuickToolTile(
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
-            modifier = Modifier.padding(vertical = 16.dp, horizontal = 8.dp)
+            modifier = Modifier.padding(vertical = 14.dp, horizontal = 4.dp)
         ) {
             Box(
                 contentAlignment = Alignment.Center,

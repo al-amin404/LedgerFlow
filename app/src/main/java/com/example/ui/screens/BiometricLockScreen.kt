@@ -94,7 +94,7 @@ fun BiometricLockScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Lock,
-                                contentDescription = "LedgerFlow Locked",
+                                contentDescription = "HisabBee Locked",
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(34.dp)
                             )

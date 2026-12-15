@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "LedgerFlow"
+rootProject.name = "HisabBee"
 
 include(":app")

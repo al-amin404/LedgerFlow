@@ -50,6 +50,13 @@ data class DriveBackupMetadata(
     val modifiedTime: String
 )
 
+sealed interface SyncDecision {
+    data object AlreadyInSync : SyncDecision
+    data object UploadLocal : SyncDecision
+    data class PullRemote(val remote: LedgerFlowBackupSnapshot) : SyncDecision
+    data class Conflict(val remote: LedgerFlowBackupSnapshot) : SyncDecision
+}
+
 class GoogleDriveBackupManager(private val context: Context) {
 
     private val json = Json {
@@ -177,12 +184,19 @@ class GoogleDriveBackupManager(private val context: Context) {
     }
 
     suspend fun downloadLatestBackup(accessToken: String): Result<LedgerFlowBackupSnapshot> =
+        fetchLatestBackupOrNull(accessToken).fold(
+            onSuccess = { snapshot ->
+                if (snapshot != null) Result.success(snapshot)
+                else Result.failure(IllegalStateException("No $BACKUP_FILE_NAME backup found in your Google Drive."))
+            },
+            onFailure = { Result.failure(it) }
+        )
+
+    suspend fun fetchLatestBackupOrNull(accessToken: String): Result<LedgerFlowBackupSnapshot?> =
         withContext(Dispatchers.IO) {
             try {
                 val existing = findLatestBackupFile(accessToken)
-                    ?: return@withContext Result.failure(
-                        IllegalStateException("No $BACKUP_FILE_NAME backup found in your Google Drive.")
-                    )
+                    ?: return@withContext Result.success(null)
                 val downloadReq = Request.Builder()
                     .url("https://www.googleapis.com/drive/v3/files/${existing.fileId}?alt=media")
                     .addHeader("Authorization", "Bearer $accessToken")
@@ -203,7 +217,10 @@ class GoogleDriveBackupManager(private val context: Context) {
         }
 
     private fun findLatestBackupFile(accessToken: String): DriveBackupMetadata? {
-        val query = URLEncoder.encode("name='$BACKUP_FILE_NAME' and trashed=false", "UTF-8")
+        val query = URLEncoder.encode(
+            "(name='$BACKUP_FILE_NAME' or name='$LEGACY_BACKUP_FILE_NAME') and trashed=false",
+            "UTF-8"
+        )
         val fields = URLEncoder.encode("files(id,name,modifiedTime)", "UTF-8")
         val url = "https://www.googleapis.com/drive/v3/files?q=$query&fields=$fields&orderBy=modifiedTime%20desc&pageSize=1"
         val req = Request.Builder()
@@ -226,8 +243,42 @@ class GoogleDriveBackupManager(private val context: Context) {
     }
 
     companion object {
-        const val BACKUP_FILE_NAME = "LedgerFlow_Backup.json"
+        const val BACKUP_FILE_NAME = "HisabBee_Backup.json"
+        const val LEGACY_BACKUP_FILE_NAME = "LedgerFlow_Backup.json"
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+
+        fun evaluateSyncDecision(
+            hasLocalUnsyncedChanges: Boolean,
+            lastSyncedCloudExportMillis: Long,
+            localDeviceId: String,
+            remote: LedgerFlowBackupSnapshot?,
+            uploadWhenRemoteMissing: Boolean = false
+        ): SyncDecision {
+            if (remote == null) {
+                return if (hasLocalUnsyncedChanges || uploadWhenRemoteMissing) {
+                    SyncDecision.UploadLocal
+                } else {
+                    SyncDecision.AlreadyInSync
+                }
+            }
+            val remoteIsNewer = remote.exportedAtMillis > lastSyncedCloudExportMillis
+            val remoteFromOtherDevice = remote.sourceDeviceId.isBlank() ||
+                localDeviceId.isBlank() ||
+                remote.sourceDeviceId != localDeviceId
+
+            return when {
+                hasLocalUnsyncedChanges && remoteIsNewer && remoteFromOtherDevice -> {
+                    SyncDecision.Conflict(remote)
+                }
+                !hasLocalUnsyncedChanges && remoteIsNewer -> {
+                    SyncDecision.PullRemote(remote)
+                }
+                hasLocalUnsyncedChanges -> {
+                    SyncDecision.UploadLocal
+                }
+                else -> SyncDecision.AlreadyInSync
+            }
+        }
 
         fun classifyAuthException(e: Throwable, fallback: String): DriveAuthOutcome {
             val statusCode = (e as? ApiException)?.statusCode

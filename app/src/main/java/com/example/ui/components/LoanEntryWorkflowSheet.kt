@@ -230,7 +230,12 @@ fun LoanEntryWorkflowSheet(
                                     modifier = Modifier
                                         .weight(1f)
                                         .clip(RoundedCornerShape(14.dp))
-                                        .clickable { category = cat }
+                                        .clickable {
+                                            category = cat
+                                            if (cat != LoanCategory.PERSONAL) {
+                                                direction = LoanDirection.BORROWED
+                                            }
+                                        }
                                         .testTag("loan_cat_${cat.name.lowercase()}")
                                 ) {
                                     Box(
@@ -251,54 +256,57 @@ fun LoanEntryWorkflowSheet(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    // Direction Strip: ↑ Given | ↓ Taken
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(4.dp)
-                        ) {
-                            LoanDirection.entries.forEach { dir ->
-                                val selected = direction == dir
-                                val activeBg = if (dir == LoanDirection.LENT) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    financeColors.income
-                                }
-                                Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = if (selected) activeBg else Color.Transparent,
+                    // Direction Strip: ↑ Given | ↓ Taken (only applicable for P2P)
+                    AnimatedVisibility(visible = category == LoanCategory.PERSONAL) {
+                        Column {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(14.dp))
-                                        .clickable { direction = dir }
-                                        .testTag("loan_dir_${dir.name.lowercase()}")
+                                        .fillMaxWidth()
+                                        .padding(4.dp)
                                 ) {
-                                    Row(
-                                        horizontalArrangement = Arrangement.Center,
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.padding(vertical = 11.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = if (dir == LoanDirection.LENT) Icons.Rounded.ArrowUpward else Icons.Rounded.ArrowDownward,
-                                            contentDescription = null,
-                                            tint = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = dir.label,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
+                                    LoanDirection.entries.forEach { dir ->
+                                        val selected = direction == dir
+                                        val activeBg = if (dir == LoanDirection.LENT) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            financeColors.income
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = if (selected) activeBg else Color.Transparent,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .clickable { direction = dir }
+                                                .testTag("loan_dir_${dir.name.lowercase()}")
+                                        ) {
+                                            Row(
+                                                horizontalArrangement = Arrangement.Center,
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier.padding(vertical = 11.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (dir == LoanDirection.LENT) Icons.Rounded.ArrowUpward else Icons.Rounded.ArrowDownward,
+                                                    contentDescription = null,
+                                                    tint = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = dir.label,
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                    color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -631,8 +639,13 @@ fun LoanEntryWorkflowSheet(
                                 shape = RoundedCornerShape(10.dp),
                                 color = accent.copy(alpha = 0.14f)
                             ) {
+                                val badgeLabel = if (category == LoanCategory.PERSONAL) {
+                                    "${direction.label.uppercase()} • ${category.label.uppercase()}"
+                                } else {
+                                    "PAYABLE • ${category.label.uppercase()}"
+                                }
                                 Text(
-                                    text = "${direction.label.uppercase()} • ${category.label.uppercase()}",
+                                    text = badgeLabel,
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = accent,

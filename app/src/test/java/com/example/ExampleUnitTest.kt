@@ -161,4 +161,279 @@ class ExampleUnitTest {
         )
         assertTrue(cancelled is DriveAuthOutcome.Failed)
     }
+
+    @Test
+    fun `conflict-aware two-way sync evaluates all device divergence scenarios`() {
+        fun sampleRemote(exportedAt: Long, deviceId: String) = LedgerFlowBackupSnapshot(
+            exportedAtMillis = exportedAt,
+            sourceDeviceId = deviceId,
+            sourceDeviceName = "Phone B",
+            currencySymbol = "৳",
+            wallets = emptyList(),
+            transactions = emptyList(),
+            budgets = emptyList(),
+            savingsGoals = emptyList(),
+            loansDues = emptyList()
+        )
+
+        // 1. Clean fresh device pulls newer remote from Phone B
+        val pullDecision = GoogleDriveBackupManager.evaluateSyncDecision(
+            hasLocalUnsyncedChanges = false,
+            lastSyncedCloudExportMillis = 0L,
+            localDeviceId = "device-a",
+            remote = sampleRemote(exportedAt = 2000L, deviceId = "device-b")
+        )
+        assertTrue(pullDecision is com.example.cloud.SyncDecision.PullRemote)
+
+        // 2. Dirty local + remote unchanged -> UploadLocal
+        val uploadDecision = GoogleDriveBackupManager.evaluateSyncDecision(
+            hasLocalUnsyncedChanges = true,
+            lastSyncedCloudExportMillis = 2000L,
+            localDeviceId = "device-a",
+            remote = sampleRemote(exportedAt = 2000L, deviceId = "device-b")
+        )
+        assertEquals(com.example.cloud.SyncDecision.UploadLocal, uploadDecision)
+
+        // 3. Dirty local + newer remote from another device -> Conflict (pauses instead of overwriting)
+        val conflictDecision = GoogleDriveBackupManager.evaluateSyncDecision(
+            hasLocalUnsyncedChanges = true,
+            lastSyncedCloudExportMillis = 1000L,
+            localDeviceId = "device-a",
+            remote = sampleRemote(exportedAt = 3000L, deviceId = "device-b")
+        )
+        assertTrue(conflictDecision is com.example.cloud.SyncDecision.Conflict)
+
+        // 4. Dirty local + same device id on remote -> UploadLocal (no self-conflict)
+        val sameDeviceUpload = GoogleDriveBackupManager.evaluateSyncDecision(
+            hasLocalUnsyncedChanges = true,
+            lastSyncedCloudExportMillis = 1000L,
+            localDeviceId = "device-a",
+            remote = sampleRemote(exportedAt = 3000L, deviceId = "device-a")
+        )
+        assertEquals(com.example.cloud.SyncDecision.UploadLocal, sameDeviceUpload)
+
+        // 5. Missing remote + explicit Sync Now -> UploadLocal; silent check with clean local -> AlreadyInSync
+        assertEquals(
+            com.example.cloud.SyncDecision.UploadLocal,
+            GoogleDriveBackupManager.evaluateSyncDecision(
+                hasLocalUnsyncedChanges = false,
+                lastSyncedCloudExportMillis = 0L,
+                localDeviceId = "device-a",
+                remote = null,
+                uploadWhenRemoteMissing = true
+            )
+        )
+        assertEquals(
+            com.example.cloud.SyncDecision.AlreadyInSync,
+            GoogleDriveBackupManager.evaluateSyncDecision(
+                hasLocalUnsyncedChanges = false,
+                lastSyncedCloudExportMillis = 0L,
+                localDeviceId = "device-a",
+                remote = null,
+                uploadWhenRemoteMissing = false
+            )
+        )
+    }
+
+    @Test
+    fun `wallet entry counts and sortOrder archive serialization work`() {
+        val transactions = listOf(
+            TransactionEntity(
+                id = 1L,
+                walletId = 10L,
+                type = TransactionType.EXPENSE.name,
+                category = "Food",
+                amountCents = 500L
+            ),
+            TransactionEntity(
+                id = 2L,
+                walletId = 10L,
+                destinationWalletId = 20L,
+                type = TransactionType.TRANSFER.name,
+                category = "Transfer",
+                amountCents = 1000L
+            ),
+            // Self-transfer should only count once for the same wallet
+            TransactionEntity(
+                id = 3L,
+                walletId = 20L,
+                destinationWalletId = 20L,
+                type = TransactionType.TRANSFER.name,
+                category = "Transfer",
+                amountCents = 200L
+            )
+        )
+        val loans = listOf(
+            LoanDueEntity(
+                id = 1L,
+                direction = LoanDirection.LENT.name,
+                category = LoanCategory.PERSONAL.name,
+                counterparty = "Alex",
+                principalCents = 2000L,
+                affectWallet = true,
+                walletId = 10L
+            ),
+            LoanDueEntity(
+                id = 2L,
+                direction = LoanDirection.BORROWED.name,
+                category = LoanCategory.SHOP_DUE.name,
+                counterparty = "Shop",
+                principalCents = 800L,
+                affectWallet = false,
+                walletId = null
+            )
+        )
+        val goals = listOf(
+            SavingsGoalEntity(
+                id = 1L,
+                name = "Trip",
+                targetCents = 50000L,
+                savedCents = 10000L,
+                walletId = 30L
+            ),
+            SavingsGoalEntity(
+                id = 2L,
+                name = "Unlinked",
+                targetCents = 10000L,
+                savedCents = 0L,
+                walletId = null
+            )
+        )
+
+        val counts = com.example.ui.viewmodel.LedgerViewModel.computeWalletEntryCounts(
+            transactions = transactions,
+            loans = loans,
+            goals = goals
+        )
+        assertEquals(3, counts[10L])
+        assertEquals(2, counts[20L])
+        assertEquals(1, counts[30L])
+        assertEquals(null, counts[40L])
+
+        val orderedActive = WalletEntity(
+            id = 10L,
+            name = "Cash",
+            type = WalletType.CASH.name,
+            balanceCents = 5000L,
+            colorHex = 0xFF1E88E5,
+            sortOrder = 2,
+            isArchived = false
+        )
+        val archivedWallet = WalletEntity(
+            id = 20L,
+            name = "Old Bank",
+            type = WalletType.BANK.name,
+            balanceCents = 0L,
+            colorHex = 0xFF8E24AA,
+            sortOrder = 5,
+            isArchived = true
+        )
+        val snapshot = LedgerFlowBackupSnapshot(
+            exportedAtMillis = 1710000000000L,
+            currencySymbol = "৳",
+            wallets = listOf(orderedActive, archivedWallet),
+            transactions = emptyList(),
+            budgets = emptyList(),
+            savingsGoals = emptyList(),
+            loansDues = emptyList()
+        )
+        val encoded = Json.encodeToString(snapshot)
+        val decoded = Json.decodeFromString<LedgerFlowBackupSnapshot>(encoded)
+        assertEquals(2, decoded.wallets[0].sortOrder)
+        assertEquals(false, decoded.wallets[0].isArchived)
+        assertEquals(5, decoded.wallets[1].sortOrder)
+        assertEquals(true, decoded.wallets[1].isArchived)
+
+        // Legacy JSON missing sortOrder defaults to 0
+        val legacyJson = encoded.replace("\"sortOrder\":2,", "")
+        val decodedLegacy = Json { ignoreUnknownKeys = true }
+            .decodeFromString<LedgerFlowBackupSnapshot>(legacyJson)
+        assertEquals(0, decodedLegacy.wallets[0].sortOrder)
+        assertTrue(decodedLegacy.quickLogPresets.isEmpty())
+    }
+
+    @Test
+    fun `quick log preset backup snapshot serialization and default seeds work`() {
+        assertTrue(com.example.data.model.DefaultQuickLogPresets.seed.size >= 4)
+        assertTrue(com.example.data.model.DefaultQuickLogPresets.seed.all { it.amountCents > 0L && it.title.isNotBlank() })
+
+        val customPresets = listOf(
+            com.example.data.local.entity.QuickLogPresetEntity(
+                id = 1L,
+                title = "Rickshaw Fare",
+                category = "Transport",
+                type = TransactionType.EXPENSE.name,
+                amountCents = 40_00L,
+                note = "Office commute",
+                sortOrder = 0,
+                createdAtMillis = 1720000000001L
+            ),
+            com.example.data.local.entity.QuickLogPresetEntity(
+                id = 2L,
+                title = "Tutoring Fee",
+                category = "Freelance",
+                type = TransactionType.INCOME.name,
+                amountCents = 1500_00L,
+                note = "Session",
+                sortOrder = 1,
+                createdAtMillis = 1720000000002L
+            )
+        )
+        val snapshot = LedgerFlowBackupSnapshot(
+            schemaVersion = 3,
+            exportedAtMillis = 1720000000000L,
+            currencySymbol = "৳",
+            wallets = emptyList(),
+            transactions = emptyList(),
+            budgets = emptyList(),
+            savingsGoals = emptyList(),
+            loansDues = emptyList(),
+            quickLogPresets = customPresets
+        )
+        val encoded = Json.encodeToString(snapshot)
+        val decoded = Json.decodeFromString<LedgerFlowBackupSnapshot>(encoded)
+        assertEquals(3, decoded.schemaVersion)
+        assertEquals(customPresets, decoded.quickLogPresets)
+    }
+
+    @Test
+    fun `savings goal iconKey, note, targetDateMillis and legacy defaults serialize cleanly`() {
+        val goal = SavingsGoalEntity(
+            id = 7L,
+            name = "LASIK",
+            targetCents = 100_000_00L,
+            savedCents = 25_000_00L,
+            targetDateMillis = 1812758400000L,
+            walletId = 1L,
+            colorHex = 0xFF0B6E4FL,
+            iconKey = "TROPHY",
+            note = "Vision freedom fund",
+            createdAtMillis = 1720000000000L
+        )
+        val snapshot = LedgerFlowBackupSnapshot(
+            schemaVersion = 3,
+            exportedAtMillis = 1720000005000L,
+            currencySymbol = "৳",
+            wallets = emptyList(),
+            transactions = emptyList(),
+            budgets = emptyList(),
+            savingsGoals = listOf(goal),
+            loansDues = emptyList()
+        )
+        val encoded = Json.encodeToString(snapshot)
+        val decoded = Json.decodeFromString<LedgerFlowBackupSnapshot>(encoded)
+        assertEquals(goal, decoded.savingsGoals.single())
+
+        // Legacy backup JSON missing iconKey and note falls back cleanly
+        val legacyJson = encoded
+            .replace("\"iconKey\":\"TROPHY\",", "")
+            .replace(",\"note\":\"Vision freedom fund\"", "")
+        val decodedLegacy = Json { ignoreUnknownKeys = true }
+            .decodeFromString<LedgerFlowBackupSnapshot>(legacyJson)
+        assertEquals("SAVINGS", decodedLegacy.savingsGoals.single().iconKey)
+        assertEquals("", decodedLegacy.savingsGoals.single().note)
+    }
 }
+
+
+

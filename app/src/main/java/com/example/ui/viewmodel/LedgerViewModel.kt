@@ -4,6 +4,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.cloud.AppSignatureInspector
@@ -11,13 +12,14 @@ import com.example.cloud.AppSigningInfo
 import com.example.cloud.BackupScheduler
 import com.example.cloud.DriveAuthOutcome
 import com.example.cloud.GoogleDriveBackupManager
+import com.example.cloud.SyncDecision
 import com.example.data.local.entity.BudgetEntity
 import com.example.data.local.entity.CategoryEntity
 import com.example.data.local.entity.LoanDueEntity
+import com.example.data.local.entity.QuickLogPresetEntity
 import com.example.data.local.entity.SavingsGoalEntity
 import com.example.data.local.entity.TransactionEntity
 import com.example.data.local.entity.WalletEntity
-import com.example.data.model.BackupFrequency
 import com.example.data.model.CategoryGroup
 import com.example.data.model.FeeType
 import com.example.data.model.HistoryPeriodFilter
@@ -31,8 +33,11 @@ import com.example.data.model.WalletType
 import com.example.data.preferences.UserPreferences
 import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.repository.LedgerRepository
+import com.example.data.repository.WalletRemovalResult
 import com.example.export.ReportExporter
 import com.example.util.FinanceFormatters
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -42,6 +47,8 @@ import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 data class CategorySpend(
     val category: String,
@@ -67,15 +74,27 @@ data class BudgetProgress(
     val ratio: Float
 )
 
+data class SyncConflictState(
+    val remote: LedgerFlowBackupSnapshot,
+    val localWalletCount: Int,
+    val localTransactionCount: Int,
+    val localLoanCount: Int,
+    val localLastEditMillis: Long
+)
+
 sealed interface DrivePendingAction {
-    data object ConnectOnly : DrivePendingAction
-    data object BackupNow : DrivePendingAction
+    data object ConnectAndSync : DrivePendingAction
+    data object SyncNow : DrivePendingAction
     data object FetchForRestore : DrivePendingAction
+    data class ResolveKeepLocal(val remoteExportMillis: Long) : DrivePendingAction
 }
 
 data class LedgerUiState(
     val preferences: UserPreferences = UserPreferences(),
     val wallets: List<WalletEntity> = emptyList(),
+    val archivedWallets: List<WalletEntity> = emptyList(),
+    val allWallets: List<WalletEntity> = emptyList(),
+    val walletEntryCounts: Map<Long, Int> = emptyMap(),
     val categories: List<CategoryEntity> = emptyList(),
     val expenseCategories: List<CategoryEntity> = emptyList(),
     val incomeCategories: List<CategoryEntity> = emptyList(),
@@ -88,6 +107,7 @@ data class LedgerUiState(
     val budgets: List<BudgetProgress> = emptyList(),
     val savingsGoals: List<SavingsGoalEntity> = emptyList(),
     val loansDues: List<LoanDueEntity> = emptyList(),
+    val quickLogPresets: List<QuickLogPresetEntity> = emptyList(),
     val selectedMonthKey: String = FinanceFormatters.currentMonthKey(),
     val selectedWalletFilterId: Long? = null,
     val selectedCategoriesFilter: Set<String> = emptySet(),
@@ -110,6 +130,7 @@ data class LedgerUiState(
     val weeklySpendTotalCents: Long = 0L,
     val isDriveBusy: Boolean = false,
     val pendingRestoreSnapshot: LedgerFlowBackupSnapshot? = null,
+    val pendingSyncConflict: SyncConflictState? = null,
     val appSigningInfo: AppSigningInfo? = null,
     val driveSetupError: DriveAuthOutcome.ConfigurationError? = null
 ) {
@@ -143,6 +164,7 @@ private data class FilterState(
     val advanced: AdvancedFilterCriteria = AdvancedFilterCriteria(),
     val isDriveBusy: Boolean = false,
     val pendingRestore: LedgerFlowBackupSnapshot? = null,
+    val pendingSyncConflict: SyncConflictState? = null,
     val driveSetupError: DriveAuthOutcome.ConfigurationError? = null
 )
 
@@ -153,7 +175,8 @@ private data class DomainBundle(
     val transactions: List<TransactionEntity>,
     val budgets: List<BudgetEntity>,
     val goals: List<SavingsGoalEntity>,
-    val loans: List<LoanDueEntity>
+    val loans: List<LoanDueEntity>,
+    val quickLogPresets: List<QuickLogPresetEntity>
 )
 
 class LedgerViewModel(
@@ -169,9 +192,13 @@ class LedgerViewModel(
     private val advancedFilters = MutableStateFlow(AdvancedFilterCriteria())
     private val isDriveBusy = MutableStateFlow(false)
     private val pendingRestoreSnapshot = MutableStateFlow<LedgerFlowBackupSnapshot?>(null)
+    private val pendingSyncConflict = MutableStateFlow<SyncConflictState?>(null)
     private val driveSetupError = MutableStateFlow<DriveAuthOutcome.ConfigurationError?>(null)
     private val signingInfo: AppSigningInfo by lazy { AppSignatureInspector.inspect(appContext) }
     private var pendingDriveAction: DrivePendingAction? = null
+    private var pendingRestoreFromDrive = false
+    private val syncMutex = Mutex()
+    private var autoSyncJob: Job? = null
 
     private val _events = MutableSharedFlow<UiEvent>(extraBufferCapacity = 8)
     val events: SharedFlow<UiEvent> = _events.asSharedFlow()
@@ -179,6 +206,12 @@ class LedgerViewModel(
     init {
         viewModelScope.launch {
             repository.ensureDefaultCategories()
+            val prefs = prefsRepo.getSnapshot()
+            if (!prefs.quickLogDefaultsSeeded) {
+                repository.seedDefaultQuickLogPresetsIfEmpty()
+                prefsRepo.markQuickLogDefaultsSeeded()
+            }
+            prefsRepo.ensureDeviceId()
         }
     }
 
@@ -189,6 +222,7 @@ class LedgerViewModel(
         advancedFilters,
         isDriveBusy,
         pendingRestoreSnapshot,
+        pendingSyncConflict,
         driveSetupError
     ) { arr ->
         @Suppress("UNCHECKED_CAST")
@@ -199,18 +233,20 @@ class LedgerViewModel(
             advanced = arr[3] as AdvancedFilterCriteria,
             isDriveBusy = arr[4] as Boolean,
             pendingRestore = arr[5] as LedgerFlowBackupSnapshot?,
-            driveSetupError = arr[6] as DriveAuthOutcome.ConfigurationError?
+            pendingSyncConflict = arr[6] as SyncConflictState?,
+            driveSetupError = arr[7] as DriveAuthOutcome.ConfigurationError?
         )
     }
 
     private val domainFlow = combine(
         prefsRepo.preferencesFlow,
-        repository.activeWallets,
+        repository.allWallets,
         repository.allCategories,
         repository.allTransactions,
         repository.allBudgets,
         repository.allSavingsGoals,
-        repository.allLoansDues
+        repository.allLoansDues,
+        repository.allQuickLogPresets
     ) { arr ->
         @Suppress("UNCHECKED_CAST")
         DomainBundle(
@@ -220,7 +256,8 @@ class LedgerViewModel(
             transactions = arr[3] as List<TransactionEntity>,
             budgets = arr[4] as List<BudgetEntity>,
             goals = arr[5] as List<SavingsGoalEntity>,
-            loans = arr[6] as List<LoanDueEntity>
+            loans = arr[6] as List<LoanDueEntity>,
+            quickLogPresets = arr[7] as List<QuickLogPresetEntity>
         )
     }
 
@@ -321,7 +358,6 @@ class LedgerViewModel(
             DailySpendPoint(day = day, cumulativeCents = running)
         }
 
-        // Last 7 days daily spend for Home Week toggle
         val weekExpenses = domain.transactions.filter {
             it.type == TransactionType.EXPENSE.name && it.timestampMillis >= weekCutoff
         }
@@ -345,9 +381,20 @@ class LedgerViewModel(
             .filter { it.direction == LoanDirection.BORROWED.name }
             .sumOf { (it.principalCents - it.settledCents).coerceAtLeast(0L) }
 
+        val activeWallets = domain.wallets.filter { !it.isArchived }
+        val archivedWallets = domain.wallets.filter { it.isArchived }
+        val entryCounts = computeWalletEntryCounts(
+            transactions = domain.transactions,
+            loans = domain.loans,
+            goals = domain.goals
+        )
+
         LedgerUiState(
             preferences = domain.prefs,
-            wallets = domain.wallets,
+            wallets = activeWallets,
+            archivedWallets = archivedWallets,
+            allWallets = domain.wallets,
+            walletEntryCounts = entryCounts,
             categories = domain.categories,
             expenseCategories = domain.categories.filter { it.groupType == CategoryGroup.EXPENSE.name },
             incomeCategories = domain.categories.filter { it.groupType == CategoryGroup.INCOME.name },
@@ -360,6 +407,7 @@ class LedgerViewModel(
             budgets = monthBudgets,
             savingsGoals = domain.goals,
             loansDues = domain.loans,
+            quickLogPresets = domain.quickLogPresets,
             selectedMonthKey = filter.monthKey,
             selectedWalletFilterId = adv.walletId,
             selectedCategoriesFilter = adv.categories,
@@ -368,7 +416,7 @@ class LedgerViewModel(
             maxTransactionAmountCents = (domain.transactions.maxOfOrNull { it.amountCents + it.feeCents } ?: 0L).coerceAtLeast(100_00L),
             txTypeFilter = filter.txType,
             searchQuery = adv.query,
-            totalNetWorthCents = domain.wallets.sumOf { it.balanceCents },
+            totalNetWorthCents = activeWallets.sumOf { it.balanceCents },
             monthlyIncomeCents = incomeCents,
             monthlyExpenseCents = expenseCents,
             monthlyNetCents = incomeCents - expenseCents,
@@ -382,6 +430,7 @@ class LedgerViewModel(
             weeklySpendTotalCents = weekRun,
             isDriveBusy = filter.isDriveBusy,
             pendingRestoreSnapshot = filter.pendingRestore,
+            pendingSyncConflict = filter.pendingSyncConflict,
             appSigningInfo = signingInfo,
             driveSetupError = filter.driveSetupError
         )
@@ -390,6 +439,23 @@ class LedgerViewModel(
         started = SharingStarted.WhileSubscribed(5000L),
         initialValue = LedgerUiState()
     )
+
+    private suspend fun markLocalEditedAndQueueSync() {
+        prefsRepo.markLocalMutation()
+        val prefs = prefsRepo.getSnapshot()
+        if (prefs.autoSyncEnabled && !prefs.connectedDriveEmail.isNullOrBlank()) {
+            BackupScheduler.schedulePendingSync(appContext)
+            autoSyncJob?.cancel()
+            autoSyncJob = viewModelScope.launch {
+                delay(1800L)
+                performTwoWaySync(
+                    interactiveContext = appContext,
+                    silent = true,
+                    uploadWhenRemoteMissing = false
+                )
+            }
+        }
+    }
 
     fun shiftMonth(delta: Int) {
         selectedMonthKey.value = FinanceFormatters.shiftMonthKey(selectedMonthKey.value, delta)
@@ -454,17 +520,47 @@ class LedgerViewModel(
                     feeValue = feeValue.coerceAtLeast(0.0)
                 )
             )
+            markLocalEditedAndQueueSync()
             _events.emit(UiEvent.ShowMessage(if (existingId == 0L) "Wallet created" else "Wallet updated"))
+        }
+    }
+
+    fun reorderWallets(orderedWalletIds: List<Long>) {
+        if (orderedWalletIds.size < 2) return
+        viewModelScope.launch {
+            repository.reorderWallets(orderedWalletIds)
+            markLocalEditedAndQueueSync()
         }
     }
 
     fun deleteWallet(walletId: Long) {
         viewModelScope.launch {
-            repository.deleteWallet(walletId)
-            if (advancedFilters.value.walletId == walletId) {
-                advancedFilters.value = advancedFilters.value.copy(walletId = null)
+            when (val result = repository.removeOrArchiveWallet(walletId)) {
+                is WalletRemovalResult.Deleted -> {
+                    if (advancedFilters.value.walletId == walletId) {
+                        advancedFilters.value = advancedFilters.value.copy(walletId = null)
+                    }
+                    markLocalEditedAndQueueSync()
+                    _events.emit(UiEvent.ShowMessage("Wallet deleted"))
+                }
+                is WalletRemovalResult.Archived -> {
+                    markLocalEditedAndQueueSync()
+                    val plural = if (result.entryCount == 1) "entry" else "entries"
+                    _events.emit(
+                        UiEvent.ShowMessage(
+                            "Wallet archived to preserve ${result.entryCount} linked $plural"
+                        )
+                    )
+                }
             }
-            _events.emit(UiEvent.ShowMessage("Wallet deleted"))
+        }
+    }
+
+    fun unarchiveWallet(walletId: Long) {
+        viewModelScope.launch {
+            repository.unarchiveWallet(walletId)
+            markLocalEditedAndQueueSync()
+            _events.emit(UiEvent.ShowMessage("Wallet restored to active wallets"))
         }
     }
 
@@ -480,6 +576,7 @@ class LedgerViewModel(
                     isCustom = true
                 )
             )
+            markLocalEditedAndQueueSync()
             _events.emit(UiEvent.ShowMessage("Category '${name.trim()}' added"))
         }
     }
@@ -503,6 +600,7 @@ class LedgerViewModel(
                     iconKey = iconKey
                 )
             )
+            markLocalEditedAndQueueSync()
             _events.emit(UiEvent.ShowMessage("Category '$trimmed' updated"))
         }
     }
@@ -510,7 +608,72 @@ class LedgerViewModel(
     fun deleteCategory(categoryId: Long) {
         viewModelScope.launch {
             repository.deleteCategory(categoryId)
+            markLocalEditedAndQueueSync()
             _events.emit(UiEvent.ShowMessage("Category removed"))
+        }
+    }
+
+    fun saveQuickLogPreset(
+        existingId: Long = 0L,
+        title: String,
+        category: String,
+        type: TransactionType,
+        amountCents: Long,
+        note: String
+    ) {
+        val cleanTitle = title.trim()
+        val cleanCategory = category.trim()
+        if (cleanTitle.isBlank() || cleanCategory.isBlank() || amountCents <= 0L) return
+        val normalizedType = if (type == TransactionType.INCOME) TransactionType.INCOME else TransactionType.EXPENSE
+        viewModelScope.launch {
+            repository.saveQuickLogPreset(
+                QuickLogPresetEntity(
+                    id = existingId,
+                    title = cleanTitle,
+                    category = cleanCategory,
+                    type = normalizedType.name,
+                    amountCents = amountCents,
+                    note = note.trim()
+                )
+            )
+            prefsRepo.markQuickLogDefaultsSeeded()
+            markLocalEditedAndQueueSync()
+            _events.emit(
+                UiEvent.ShowMessage(
+                    if (existingId == 0L) "Quick Log item added" else "Quick Log item updated"
+                )
+            )
+        }
+    }
+
+    fun deleteQuickLogPreset(presetId: Long) {
+        viewModelScope.launch {
+            repository.deleteQuickLogPreset(presetId)
+            markLocalEditedAndQueueSync()
+            _events.emit(UiEvent.ShowMessage("Quick Log item removed"))
+        }
+    }
+
+    fun reorderQuickLogPresets(orderedIds: List<Long>) {
+        if (orderedIds.size < 2) return
+        viewModelScope.launch {
+            repository.reorderQuickLogPresets(orderedIds)
+            markLocalEditedAndQueueSync()
+        }
+    }
+
+    fun restoreDefaultQuickLogPresets() {
+        viewModelScope.launch {
+            repository.seedDefaultQuickLogPresetsIfEmpty()
+            prefsRepo.markQuickLogDefaultsSeeded()
+            markLocalEditedAndQueueSync()
+            _events.emit(UiEvent.ShowMessage("Default Quick Log items loaded"))
+        }
+    }
+
+    fun setShowRecentInQuickLog(enabled: Boolean) {
+        viewModelScope.launch {
+            prefsRepo.setShowRecentInQuickLog(enabled)
         }
     }
 
@@ -538,6 +701,7 @@ class LedgerViewModel(
                     timestampMillis = timestampMillis
                 )
             )
+            markLocalEditedAndQueueSync()
             _events.emit(UiEvent.ShowMessage("${type.label} recorded"))
         }
     }
@@ -568,6 +732,7 @@ class LedgerViewModel(
                     timestampMillis = timestampMillis
                 )
             )
+            markLocalEditedAndQueueSync()
             _events.emit(UiEvent.ShowMessage("Transaction updated"))
         }
     }
@@ -575,6 +740,7 @@ class LedgerViewModel(
     fun deleteTransaction(tx: TransactionEntity) {
         viewModelScope.launch {
             repository.deleteTransaction(tx)
+            markLocalEditedAndQueueSync()
             _events.emit(UiEvent.ShowMessage("Transaction deleted & balance updated"))
         }
     }
@@ -583,6 +749,7 @@ class LedgerViewModel(
         if (limitCents <= 0L) return
         viewModelScope.launch {
             repository.upsertBudget(category, selectedMonthKey.value, limitCents)
+            markLocalEditedAndQueueSync()
             _events.emit(UiEvent.ShowMessage("Budget saved for $category"))
         }
     }
@@ -590,6 +757,7 @@ class LedgerViewModel(
     fun deleteBudget(budgetId: Long) {
         viewModelScope.launch {
             repository.deleteBudget(budgetId)
+            markLocalEditedAndQueueSync()
             _events.emit(UiEvent.ShowMessage("Budget removed"))
         }
     }
@@ -598,9 +766,12 @@ class LedgerViewModel(
         existingId: Long = 0L,
         name: String,
         targetCents: Long,
-        savedCents: Long,
-        walletId: Long?,
-        colorHex: Long
+        savedCents: Long = 0L,
+        targetDateMillis: Long? = null,
+        walletId: Long? = null,
+        colorHex: Long,
+        iconKey: String = "SAVINGS",
+        note: String = ""
     ) {
         if (name.isBlank() || targetCents <= 0L) return
         viewModelScope.launch {
@@ -609,26 +780,55 @@ class LedgerViewModel(
                     id = existingId,
                     name = name.trim(),
                     targetCents = targetCents,
-                    savedCents = savedCents,
+                    savedCents = savedCents.coerceAtLeast(0L),
+                    targetDateMillis = targetDateMillis,
                     walletId = walletId,
-                    colorHex = colorHex
+                    colorHex = colorHex,
+                    iconKey = iconKey,
+                    note = note.trim()
                 )
             )
-            _events.emit(UiEvent.ShowMessage("Savings goal saved"))
+            markLocalEditedAndQueueSync()
+            _events.emit(
+                UiEvent.ShowMessage(
+                    if (existingId == 0L) "Savings goal created" else "Savings goal updated"
+                )
+            )
         }
     }
 
-    fun contributeToSavings(goalId: Long, amountCents: Long, sourceWalletId: Long?) {
+    fun contributeToSavings(
+        goalId: Long,
+        amountCents: Long,
+        sourceWalletId: Long?,
+        timestampMillis: Long = System.currentTimeMillis()
+    ) {
         if (amountCents <= 0L) return
         viewModelScope.launch {
-            repository.contributeToSavingsGoal(goalId, amountCents, sourceWalletId)
-            _events.emit(UiEvent.ShowMessage("Contribution added to savings goal"))
+            repository.contributeToSavingsGoal(goalId, amountCents, sourceWalletId, timestampMillis)
+            markLocalEditedAndQueueSync()
+            _events.emit(UiEvent.ShowMessage("Funds deposited to savings goal"))
+        }
+    }
+
+    fun withdrawFromSavings(
+        goalId: Long,
+        amountCents: Long,
+        destinationWalletId: Long?,
+        timestampMillis: Long = System.currentTimeMillis()
+    ) {
+        if (amountCents <= 0L) return
+        viewModelScope.launch {
+            repository.withdrawFromSavingsGoal(goalId, amountCents, destinationWalletId, timestampMillis)
+            markLocalEditedAndQueueSync()
+            _events.emit(UiEvent.ShowMessage("Funds withdrawn from savings goal"))
         }
     }
 
     fun deleteSavingsGoal(goalId: Long) {
         viewModelScope.launch {
             repository.deleteSavingsGoal(goalId)
+            markLocalEditedAndQueueSync()
             _events.emit(UiEvent.ShowMessage("Savings goal removed"))
         }
     }
@@ -662,6 +862,7 @@ class LedgerViewModel(
                     createdAtMillis = createdAtMillis
                 )
             )
+            markLocalEditedAndQueueSync()
             _events.emit(UiEvent.ShowMessage("${direction.label} record saved"))
         }
     }
@@ -670,6 +871,7 @@ class LedgerViewModel(
         if (paymentCents <= 0L) return
         viewModelScope.launch {
             repository.recordLoanPayment(loanId, paymentCents, walletId)
+            markLocalEditedAndQueueSync()
             _events.emit(UiEvent.ShowMessage("Payment recorded"))
         }
     }
@@ -677,6 +879,7 @@ class LedgerViewModel(
     fun deleteLoanDue(loanId: Long) {
         viewModelScope.launch {
             repository.deleteLoanDue(loanId)
+            markLocalEditedAndQueueSync()
             _events.emit(UiEvent.ShowMessage("Record deleted"))
         }
     }
@@ -692,6 +895,7 @@ class LedgerViewModel(
     fun setCurrencySymbol(symbol: String) {
         viewModelScope.launch {
             prefsRepo.setCurrencySymbol(symbol)
+            markLocalEditedAndQueueSync()
             _events.emit(UiEvent.ShowMessage("Currency updated to ${symbol.trim()}"))
         }
     }
@@ -700,20 +904,35 @@ class LedgerViewModel(
         viewModelScope.launch { prefsRepo.setBiometricLockEnabled(enabled) }
     }
 
-    fun setBackupFrequency(frequency: BackupFrequency) {
+    fun setAutoSyncEnabled(enabled: Boolean) {
         viewModelScope.launch {
-            prefsRepo.setBackupFrequency(frequency)
-            BackupScheduler.scheduleBackup(appContext, frequency)
-            _events.emit(UiEvent.ShowMessage("Backup frequency set to ${frequency.label}"))
+            prefsRepo.setAutoSyncEnabled(enabled)
+            if (enabled) {
+                val prefs = prefsRepo.getSnapshot()
+                if (!prefs.connectedDriveEmail.isNullOrBlank()) {
+                    BackupScheduler.schedulePendingSync(appContext)
+                    performTwoWaySync(
+                        interactiveContext = appContext,
+                        silent = true,
+                        uploadWhenRemoteMissing = false
+                    )
+                }
+                _events.emit(UiEvent.ShowMessage("Auto-sync across devices enabled"))
+            } else {
+                autoSyncJob?.cancel()
+                BackupScheduler.cancelPendingSync(appContext)
+                _events.emit(UiEvent.ShowMessage("Auto-sync paused — use Sync Now anytime"))
+            }
         }
     }
 
     fun disconnectGoogleDrive() {
         viewModelScope.launch {
+            autoSyncJob?.cancel()
+            BackupScheduler.cancelPendingSync(appContext)
+            pendingSyncConflict.value = null
             driveSetupError.value = null
             prefsRepo.setConnectedDriveEmail(null)
-            prefsRepo.setBackupFrequency(BackupFrequency.MANUAL)
-            BackupScheduler.scheduleBackup(appContext, BackupFrequency.MANUAL)
             _events.emit(UiEvent.ShowMessage("Google Drive disconnected"))
         }
     }
@@ -722,16 +941,60 @@ class LedgerViewModel(
         driveSetupError.value = null
     }
 
-    fun connectGoogleDrive(interactiveContext: Context) {
-        runDriveAction(interactiveContext, DrivePendingAction.ConnectOnly)
+    fun onAppForegrounded(interactiveContext: Context) {
+        viewModelScope.launch {
+            val prefs = prefsRepo.getSnapshot()
+            if (!prefs.autoSyncEnabled || prefs.connectedDriveEmail.isNullOrBlank()) return@launch
+            if (pendingSyncConflict.value != null) return@launch
+            performTwoWaySync(
+                interactiveContext = interactiveContext,
+                silent = true,
+                uploadWhenRemoteMissing = false
+            )
+        }
     }
 
-    fun backupNowToDrive(interactiveContext: Context) {
-        runDriveAction(interactiveContext, DrivePendingAction.BackupNow)
+    fun connectGoogleDrive(interactiveContext: Context) {
+        runDriveAction(interactiveContext, DrivePendingAction.ConnectAndSync)
+    }
+
+    fun syncNowWithDrive(interactiveContext: Context) {
+        runDriveAction(interactiveContext, DrivePendingAction.SyncNow)
     }
 
     fun fetchBackupFromDrive(interactiveContext: Context) {
         runDriveAction(interactiveContext, DrivePendingAction.FetchForRestore)
+    }
+
+    fun resolveConflictUseCloud() {
+        val conflict = pendingSyncConflict.value ?: return
+        viewModelScope.launch {
+            syncMutex.withLock {
+                val remote = conflict.remote
+                repository.restoreFromBackup(remote)
+                prefsRepo.setCurrencySymbol(remote.currencySymbol)
+                val fromDevice = remote.sourceDeviceName.ifBlank { "cloud" }
+                prefsRepo.markSyncCompleted(
+                    cloudExportMillis = remote.exportedAtMillis,
+                    status = "Resolved using $fromDevice"
+                )
+                BackupScheduler.cancelPendingSync(appContext)
+                pendingSyncConflict.value = null
+                _events.emit(UiEvent.ShowMessage("Synced using cloud version ($fromDevice)"))
+            }
+        }
+    }
+
+    fun resolveConflictKeepLocal(interactiveContext: Context) {
+        val conflict = pendingSyncConflict.value ?: return
+        runDriveAction(
+            interactiveContext,
+            DrivePendingAction.ResolveKeepLocal(conflict.remote.exportedAtMillis)
+        )
+    }
+
+    fun dismissSyncConflict() {
+        pendingSyncConflict.value = null
     }
 
     private fun runDriveAction(interactiveContext: Context, action: DrivePendingAction) {
@@ -763,7 +1026,7 @@ class LedgerViewModel(
     }
 
     fun onDriveConsentResult(interactiveContext: Context, data: Intent?) {
-        val action = pendingDriveAction ?: DrivePendingAction.ConnectOnly
+        val action = pendingDriveAction ?: DrivePendingAction.ConnectAndSync
         viewModelScope.launch {
             isDriveBusy.value = true
             when (val outcome = driveManager.extractAuthorizationFromIntent(interactiveContext, data)) {
@@ -801,51 +1064,269 @@ class LedgerViewModel(
         }
 
         when (action) {
-            DrivePendingAction.ConnectOnly -> {
+            DrivePendingAction.ConnectAndSync -> {
                 isDriveBusy.value = false
-                _events.emit(UiEvent.ShowMessage("Connected Google Drive${email?.let { " ($it)" }.orEmpty()}"))
+                performTwoWaySync(
+                    interactiveContext = appContext,
+                    silent = false,
+                    uploadWhenRemoteMissing = true,
+                    alreadyAuthorizedToken = accessToken,
+                    alreadyAuthorizedEmail = email
+                )
             }
-            DrivePendingAction.BackupNow -> {
-                val snapshot = repository.exportBackupSnapshot(uiState.value.preferences.currencySymbol)
-                val res = driveManager.uploadBackup(accessToken, snapshot)
+            DrivePendingAction.SyncNow -> {
                 isDriveBusy.value = false
-                res.fold(
-                    onSuccess = { msg ->
-                        prefsRepo.updateBackupResult(System.currentTimeMillis(), "Synced successfully")
-                        _events.emit(UiEvent.ShowMessage(msg))
-                    },
-                    onFailure = { err ->
-                        val errMsg = err.localizedMessage ?: "Drive backup failed"
-                        prefsRepo.updateBackupResult(System.currentTimeMillis(), "Sync error: $errMsg")
-                        _events.emit(UiEvent.ShowMessage(errMsg))
-                    }
+                performTwoWaySync(
+                    interactiveContext = appContext,
+                    silent = false,
+                    uploadWhenRemoteMissing = true,
+                    alreadyAuthorizedToken = accessToken,
+                    alreadyAuthorizedEmail = email
                 )
             }
             DrivePendingAction.FetchForRestore -> {
                 val res = driveManager.downloadLatestBackup(accessToken)
                 isDriveBusy.value = false
                 res.fold(
-                    onSuccess = { snapshot -> pendingRestoreSnapshot.value = snapshot },
+                    onSuccess = { snapshot ->
+                        pendingRestoreFromDrive = true
+                        pendingRestoreSnapshot.value = snapshot
+                    },
                     onFailure = { err ->
                         _events.emit(UiEvent.ShowMessage(err.localizedMessage ?: "Could not load backup from Drive"))
                     }
                 )
+            }
+            is DrivePendingAction.ResolveKeepLocal -> {
+                syncMutex.withLock {
+                    try {
+                        val deviceId = prefsRepo.ensureDeviceId()
+                        val exportMillis = maxOf(System.currentTimeMillis(), action.remoteExportMillis + 1L)
+                        val snapshot = repository.exportBackupSnapshot(
+                            currencySymbol = uiState.value.preferences.currencySymbol,
+                            sourceDeviceId = deviceId,
+                            sourceDeviceName = Build.MODEL.orEmpty(),
+                            exportedAtMillis = exportMillis
+                        )
+                        val res = driveManager.uploadBackup(accessToken, snapshot)
+                        res.fold(
+                            onSuccess = {
+                                prefsRepo.markSyncCompleted(
+                                    cloudExportMillis = snapshot.exportedAtMillis,
+                                    status = "Resolved keeping this device"
+                                )
+                                BackupScheduler.cancelPendingSync(appContext)
+                                pendingSyncConflict.value = null
+                                _events.emit(UiEvent.ShowMessage("Synced keeping this device's data"))
+                            },
+                            onFailure = { err ->
+                                _events.emit(UiEvent.ShowMessage(err.localizedMessage ?: "Failed to upload local copy"))
+                            }
+                        )
+                    } finally {
+                        isDriveBusy.value = false
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun performTwoWaySync(
+        interactiveContext: Context,
+        silent: Boolean,
+        uploadWhenRemoteMissing: Boolean,
+        alreadyAuthorizedToken: String? = null,
+        alreadyAuthorizedEmail: String? = null
+    ) {
+        syncMutex.withLock {
+            val prefs = prefsRepo.getSnapshot()
+            if (silent && (!prefs.autoSyncEnabled || prefs.connectedDriveEmail.isNullOrBlank())) {
+                return@withLock
+            }
+            if (pendingSyncConflict.value != null && silent) {
+                return@withLock
+            }
+
+            isDriveBusy.value = true
+            try {
+                val accessToken: String
+                val email: String?
+                if (alreadyAuthorizedToken != null) {
+                    accessToken = alreadyAuthorizedToken
+                    email = alreadyAuthorizedEmail
+                } else {
+                    when (val auth = driveManager.authorizeDrive(interactiveContext)) {
+                        is DriveAuthOutcome.Authorized -> {
+                            driveSetupError.value = null
+                            accessToken = auth.accessToken
+                            email = auth.email
+                        }
+                        is DriveAuthOutcome.NeedsResolution -> {
+                            if (!silent) {
+                                _events.emit(UiEvent.LaunchDriveConsent(auth.pendingIntent))
+                            } else {
+                                prefsRepo.updateBackupResult(
+                                    System.currentTimeMillis(),
+                                    "Re-authorization required in Settings"
+                                )
+                            }
+                            return@withLock
+                        }
+                        is DriveAuthOutcome.ConfigurationError -> {
+                            driveSetupError.value = auth
+                            if (!silent) {
+                                _events.emit(UiEvent.OpenDriveSetupGuide)
+                            } else {
+                                prefsRepo.updateBackupResult(
+                                    System.currentTimeMillis(),
+                                    "OAuth setup needed: ${auth.title}"
+                                )
+                            }
+                            return@withLock
+                        }
+                        is DriveAuthOutcome.Failed -> {
+                            if (!silent) {
+                                _events.emit(UiEvent.ShowMessage(auth.message))
+                            } else {
+                                prefsRepo.updateBackupResult(
+                                    System.currentTimeMillis(),
+                                    "Auto-sync deferred: ${auth.message}"
+                                )
+                            }
+                            return@withLock
+                        }
+                    }
+                }
+
+                if (!email.isNullOrBlank()) {
+                    prefsRepo.setConnectedDriveEmail(email)
+                } else if (prefsRepo.getSnapshot().connectedDriveEmail == null) {
+                    prefsRepo.setConnectedDriveEmail("Connected Google Account")
+                }
+
+                val deviceId = prefsRepo.ensureDeviceId()
+                val latestPrefs = prefsRepo.getSnapshot()
+                val localSnapshot = repository.exportBackupSnapshot(
+                    currencySymbol = latestPrefs.currencySymbol,
+                    sourceDeviceId = deviceId,
+                    sourceDeviceName = Build.MODEL.orEmpty()
+                )
+                val hasLocalData = localSnapshot.wallets.isNotEmpty() ||
+                    localSnapshot.transactions.isNotEmpty() ||
+                    localSnapshot.budgets.isNotEmpty() ||
+                    localSnapshot.savingsGoals.isNotEmpty() ||
+                    localSnapshot.loansDues.isNotEmpty()
+                val hasLocalUnsynced = latestPrefs.hasPendingLocalChanges ||
+                    (latestPrefs.lastSyncedCloudExportMillis == 0L && hasLocalData)
+
+                val remote = driveManager.fetchLatestBackupOrNull(accessToken).getOrElse { err ->
+                    val errMsg = err.localizedMessage ?: "Failed to check Google Drive"
+                    prefsRepo.updateBackupResult(System.currentTimeMillis(), "Sync error: $errMsg")
+                    if (latestPrefs.autoSyncEnabled) {
+                        BackupScheduler.schedulePendingSync(appContext)
+                    }
+                    if (!silent) _events.emit(UiEvent.ShowMessage(errMsg))
+                    return@withLock
+                }
+
+                when (
+                    val decision = GoogleDriveBackupManager.evaluateSyncDecision(
+                        hasLocalUnsyncedChanges = hasLocalUnsynced,
+                        lastSyncedCloudExportMillis = latestPrefs.lastSyncedCloudExportMillis,
+                        localDeviceId = deviceId,
+                        remote = remote,
+                        uploadWhenRemoteMissing = uploadWhenRemoteMissing
+                    )
+                ) {
+                    is SyncDecision.AlreadyInSync -> {
+                        if (remote != null && latestPrefs.lastSyncedCloudExportMillis == 0L) {
+                            prefsRepo.markSyncCompleted(remote.exportedAtMillis, "Up to date")
+                        } else {
+                            prefsRepo.updateBackupResult(System.currentTimeMillis(), "Up to date")
+                        }
+                        BackupScheduler.cancelPendingSync(appContext)
+                        if (!silent) _events.emit(UiEvent.ShowMessage("All data is up to date"))
+                    }
+                    is SyncDecision.UploadLocal -> {
+                        driveManager.uploadBackup(accessToken, localSnapshot).fold(
+                            onSuccess = {
+                                prefsRepo.markSyncCompleted(
+                                    cloudExportMillis = localSnapshot.exportedAtMillis,
+                                    status = "Synced to Drive"
+                                )
+                                BackupScheduler.cancelPendingSync(appContext)
+                                if (!silent) _events.emit(UiEvent.ShowMessage("Synced with Google Drive"))
+                            },
+                            onFailure = { err ->
+                                val errMsg = err.localizedMessage ?: "Drive sync failed"
+                                prefsRepo.updateBackupResult(System.currentTimeMillis(), "Sync error: $errMsg")
+                                if (latestPrefs.autoSyncEnabled) {
+                                    BackupScheduler.schedulePendingSync(appContext)
+                                }
+                                if (!silent) _events.emit(UiEvent.ShowMessage(errMsg))
+                            }
+                        )
+                    }
+                    is SyncDecision.PullRemote -> {
+                        repository.restoreFromBackup(decision.remote)
+                        prefsRepo.setCurrencySymbol(decision.remote.currencySymbol)
+                        val fromDevice = decision.remote.sourceDeviceName.ifBlank { "other device" }
+                        prefsRepo.markSyncCompleted(
+                            cloudExportMillis = decision.remote.exportedAtMillis,
+                            status = "Synced from $fromDevice"
+                        )
+                        BackupScheduler.cancelPendingSync(appContext)
+                        _events.emit(UiEvent.ShowMessage("Updated from $fromDevice"))
+                    }
+                    is SyncDecision.Conflict -> {
+                        pendingSyncConflict.value = SyncConflictState(
+                            remote = decision.remote,
+                            localWalletCount = localSnapshot.wallets.size,
+                            localTransactionCount = localSnapshot.transactions.size,
+                            localLoanCount = localSnapshot.loansDues.size,
+                            localLastEditMillis = maxOf(
+                                latestPrefs.lastLocalMutationMillis,
+                                latestPrefs.lastBackupTimestampMillis ?: 0L
+                            )
+                        )
+                        prefsRepo.updateBackupResult(
+                            System.currentTimeMillis(),
+                            "Sync conflict detected — choose version"
+                        )
+                        if (!silent) {
+                            _events.emit(UiEvent.ShowMessage("Sync conflict detected — review options"))
+                        }
+                    }
+                }
+            } finally {
+                isDriveBusy.value = false
             }
         }
     }
 
     fun confirmRestoreSnapshot() {
         val snapshot = pendingRestoreSnapshot.value ?: return
+        val fromDrive = pendingRestoreFromDrive
         viewModelScope.launch {
             repository.restoreFromBackup(snapshot)
             prefsRepo.setCurrencySymbol(snapshot.currencySymbol)
             pendingRestoreSnapshot.value = null
+            pendingRestoreFromDrive = false
+            if (fromDrive) {
+                prefsRepo.markSyncCompleted(
+                    cloudExportMillis = snapshot.exportedAtMillis,
+                    status = "Restored from Drive"
+                )
+            } else {
+                markLocalEditedAndQueueSync()
+            }
             _events.emit(UiEvent.ShowMessage("Data restored successfully"))
         }
     }
 
     fun dismissRestoreSnapshot() {
         pendingRestoreSnapshot.value = null
+        pendingRestoreFromDrive = false
     }
 
     fun shareCsvReport() {
@@ -856,7 +1337,7 @@ class LedgerViewModel(
                     context = appContext,
                     monthKey = state.selectedMonthKey,
                     currencySymbol = state.preferences.currencySymbol,
-                    wallets = state.wallets,
+                    wallets = state.allWallets,
                     transactions = state.transactions,
                     budgets = state.budgets.map { it.budget },
                     goals = state.savingsGoals,
@@ -878,7 +1359,7 @@ class LedgerViewModel(
                     uri = uri,
                     monthKey = state.selectedMonthKey,
                     currencySymbol = state.preferences.currencySymbol,
-                    wallets = state.wallets,
+                    wallets = state.allWallets,
                     transactions = state.transactions,
                     budgets = state.budgets.map { it.budget },
                     goals = state.savingsGoals,
@@ -899,7 +1380,7 @@ class LedgerViewModel(
                     context = appContext,
                     monthKey = state.selectedMonthKey,
                     currencySymbol = state.preferences.currencySymbol,
-                    wallets = state.wallets,
+                    wallets = state.allWallets,
                     transactions = state.transactions,
                     budgets = state.budgets.map { it.budget },
                     goals = state.savingsGoals,
@@ -921,7 +1402,7 @@ class LedgerViewModel(
                     uri = uri,
                     monthKey = state.selectedMonthKey,
                     currencySymbol = state.preferences.currencySymbol,
-                    wallets = state.wallets,
+                    wallets = state.allWallets,
                     transactions = state.transactions,
                     budgets = state.budgets.map { it.budget },
                     goals = state.savingsGoals,
@@ -937,7 +1418,12 @@ class LedgerViewModel(
     fun exportLocalJsonToUri(uri: Uri) {
         viewModelScope.launch {
             try {
-                val snapshot = repository.exportBackupSnapshot(uiState.value.preferences.currencySymbol)
+                val deviceId = prefsRepo.ensureDeviceId()
+                val snapshot = repository.exportBackupSnapshot(
+                    currencySymbol = uiState.value.preferences.currencySymbol,
+                    sourceDeviceId = deviceId,
+                    sourceDeviceName = Build.MODEL.orEmpty()
+                )
                 ReportExporter.writeJsonBackupToUri(appContext, uri, snapshot)
                 _events.emit(UiEvent.ShowMessage("Local JSON backup saved"))
             } catch (e: Exception) {
@@ -950,10 +1436,41 @@ class LedgerViewModel(
         viewModelScope.launch {
             try {
                 val snapshot = ReportExporter.readJsonBackupFromUri(appContext, uri)
+                pendingRestoreFromDrive = false
                 pendingRestoreSnapshot.value = snapshot
             } catch (e: Exception) {
                 _events.emit(UiEvent.ShowMessage(e.localizedMessage ?: "Invalid backup file"))
             }
+        }
+    }
+
+    companion object {
+        fun computeWalletEntryCounts(
+            transactions: List<TransactionEntity>,
+            loans: List<LoanDueEntity>,
+            goals: List<SavingsGoalEntity>
+        ): Map<Long, Int> {
+            val counts = mutableMapOf<Long, Int>()
+            transactions.forEach { tx ->
+                counts[tx.walletId] = (counts[tx.walletId] ?: 0) + 1
+                val dest = tx.destinationWalletId
+                if (dest != null && dest != tx.walletId) {
+                    counts[dest] = (counts[dest] ?: 0) + 1
+                }
+            }
+            loans.forEach { loan ->
+                val wid = loan.walletId
+                if (wid != null) {
+                    counts[wid] = (counts[wid] ?: 0) + 1
+                }
+            }
+            goals.forEach { goal ->
+                val wid = goal.walletId
+                if (wid != null) {
+                    counts[wid] = (counts[wid] ?: 0) + 1
+                }
+            }
+            return counts
         }
     }
 }

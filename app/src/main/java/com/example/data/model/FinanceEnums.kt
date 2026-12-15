@@ -91,18 +91,6 @@ enum class ThemeMode(val label: String) {
     }
 }
 
-enum class BackupFrequency(val label: String, val intervalHours: Long) {
-    MANUAL("Manual Only", 0L),
-    DAILY("Daily", 24L),
-    WEEKLY("Weekly", 24L * 7L),
-    MONTHLY("Monthly", 24L * 30L);
-
-    companion object {
-        fun fromRaw(raw: String): BackupFrequency =
-            entries.firstOrNull { it.name == raw } ?: MANUAL
-    }
-}
-
 enum class HistoryPeriodFilter(val label: String) {
     ALL_TIME("All Time"),
     THIS_MONTH("This Month"),
@@ -181,6 +169,23 @@ object DefaultCategories {
     )
 }
 
+object DefaultQuickLogPresets {
+    data class SeedItem(
+        val title: String,
+        val category: String,
+        val type: TransactionType,
+        val amountCents: Long,
+        val note: String
+    )
+
+    val seed: List<SeedItem> = listOf(
+        SeedItem("Morning Coffee", "Food", TransactionType.EXPENSE, 5_00L, "Coffee"),
+        SeedItem("Local Commute", "Transport", TransactionType.EXPENSE, 10_00L, "Commute"),
+        SeedItem("Quick Meal", "Food", TransactionType.EXPENSE, 15_00L, "Meal"),
+        SeedItem("Groceries Run", "Shopping", TransactionType.EXPENSE, 35_00L, "Groceries")
+    )
+}
+
 @Serializable
 data class LedgerFlowBackupSnapshot(
     val schemaVersion: Int = 2,
@@ -191,5 +196,9 @@ data class LedgerFlowBackupSnapshot(
     val budgets: List<com.example.data.local.entity.BudgetEntity>,
     val savingsGoals: List<com.example.data.local.entity.SavingsGoalEntity>,
     val loansDues: List<com.example.data.local.entity.LoanDueEntity>,
-    val categories: List<com.example.data.local.entity.CategoryEntity> = emptyList()
+    val categories: List<com.example.data.local.entity.CategoryEntity> = emptyList(),
+    val quickLogPresets: List<com.example.data.local.entity.QuickLogPresetEntity> = emptyList(),
+    val sourceDeviceId: String = "",
+    val sourceDeviceName: String = ""
 )
+

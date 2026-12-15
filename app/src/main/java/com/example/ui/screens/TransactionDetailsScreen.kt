@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.Notes
 import androidx.compose.material.icons.rounded.NorthEast
 import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.SouthWest
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -38,7 +39,12 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -72,7 +78,8 @@ fun TransactionDetailsScreen(
     modifier: Modifier = Modifier
 ) {
     val financeColors = LocalFinanceColors.current
-    val walletMap = wallets.associateBy { it.id }
+    val walletMap = remember(wallets) { wallets.associateBy { it.id } }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
 
     Box(
         contentAlignment = Alignment.TopCenter,
@@ -115,7 +122,7 @@ fun TransactionDetailsScreen(
 
                 if (tx != null) {
                     IconButton(
-                        onClick = { onDelete(tx) },
+                        onClick = { showDeleteConfirm = true },
                         modifier = Modifier
                             .size(44.dp)
                             .clip(CircleShape)
@@ -159,8 +166,20 @@ fun TransactionDetailsScreen(
             } else {
                 FinanceIcons.resolveCategoryIcon(tx.category, categories)
             }
-            val fromWalletName = walletMap[tx.walletId]?.name ?: "Wallet #${tx.walletId}"
-            val toWalletName = tx.destinationWalletId?.let { walletMap[it]?.name ?: "Wallet #$it" }
+            val fromWallet = walletMap[tx.walletId]
+            val fromWalletName = when {
+                fromWallet == null -> "Wallet #${tx.walletId}"
+                fromWallet.isArchived -> "${fromWallet.name} (Archived)"
+                else -> fromWallet.name
+            }
+            val toWalletName = tx.destinationWalletId?.let { destId ->
+                val dest = walletMap[destId]
+                when {
+                    dest == null -> "Wallet #$destId"
+                    dest.isArchived -> "${dest.name} (Archived)"
+                    else -> dest.name
+                }
+            }
             val pageBg = MaterialTheme.colorScheme.background
             val ticketSurfaceColor = MaterialTheme.colorScheme.surface
 
@@ -339,6 +358,49 @@ fun TransactionDetailsScreen(
                 )
             }
         }
+    }
+
+    if (showDeleteConfirm && tx != null) {
+        val txType = TransactionType.fromRaw(tx.type)
+        val label = if (txType == TransactionType.TRANSFER) "Transfer" else tx.category
+        val amountFormatted = FinanceFormatters.formatCents(tx.amountCents, currencySymbol)
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.DeleteOutline,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error
+                )
+            },
+            title = { Text("Delete Entry?") },
+            text = {
+                Text(
+                    text = "Delete this $label entry of $amountFormatted? The linked wallet balance will be reversed automatically. This action cannot be undone.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteConfirm = false
+                        onDelete(tx)
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier.testTag("confirm_delete_tx_button")
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }
 

@@ -18,18 +18,22 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.CompareArrows
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -45,6 +49,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.local.entity.CategoryEntity
+import com.example.data.local.entity.QuickLogPresetEntity
 import com.example.data.local.entity.TransactionEntity
 import com.example.data.local.entity.WalletEntity
 import com.example.data.model.TransactionType
@@ -224,38 +230,53 @@ data class QuickLogPreset(
 @Composable
 fun QuickLogPresetsSheet(
     wallets: List<WalletEntity>,
+    savedPresets: List<QuickLogPresetEntity>,
+    categories: List<CategoryEntity>,
     recentTransactions: List<TransactionEntity>,
+    showRecentEntries: Boolean,
     currencySymbol: String,
     onDismiss: () -> Unit,
+    onManagePresets: () -> Unit,
     onLogPreset: (walletId: Long, preset: QuickLogPreset) -> Unit
 ) {
     val financeColors = LocalFinanceColors.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var selectedWalletId by remember(wallets) { mutableLongStateOf(wallets.firstOrNull()?.id ?: 0L) }
 
-    val presets = remember(recentTransactions) {
-        val fromRecent = recentTransactions
-            .filter { it.type != TransactionType.TRANSFER.name && it.amountCents > 0L }
-            .distinctBy { "${it.category}_${it.amountCents}_${it.note}" }
-            .take(4)
-            .map { tx ->
-                QuickLogPreset(
-                    title = tx.note.ifBlank { tx.category },
-                    category = tx.category,
-                    type = TransactionType.fromRaw(tx.type),
-                    amountCents = tx.amountCents,
-                    note = tx.note
-                )
-            }
+    val configuredPresets = remember(savedPresets) {
+        savedPresets.map { entity ->
+            QuickLogPreset(
+                title = entity.title,
+                category = entity.category,
+                type = TransactionType.fromRaw(entity.type),
+                amountCents = entity.amountCents,
+                note = entity.note.ifBlank { entity.title }
+            )
+        }
+    }
 
-        val defaults = listOf(
-            QuickLogPreset("Morning Coffee", "Food", TransactionType.EXPENSE, 5_00L, "Coffee"),
-            QuickLogPreset("Local Commute", "Transport", TransactionType.EXPENSE, 10_00L, "Commute"),
-            QuickLogPreset("Quick Meal", "Food", TransactionType.EXPENSE, 15_00L, "Meal"),
-            QuickLogPreset("Groceries Run", "Shopping", TransactionType.EXPENSE, 35_00L, "Groceries")
-        )
-
-        (fromRecent + defaults).distinctBy { "${it.title}_${it.amountCents}" }.take(6)
+    val recentPresets = remember(recentTransactions, configuredPresets, showRecentEntries) {
+        if (!showRecentEntries) {
+            emptyList()
+        } else {
+            val existingKeys = configuredPresets
+                .map { "${it.title.lowercase()}_${it.category.lowercase()}_${it.amountCents}" }
+                .toSet()
+            recentTransactions
+                .filter { it.type != TransactionType.TRANSFER.name && it.amountCents > 0L }
+                .distinctBy { "${it.category}_${it.amountCents}_${it.note}" }
+                .map { tx ->
+                    QuickLogPreset(
+                        title = tx.note.ifBlank { tx.category },
+                        category = tx.category,
+                        type = TransactionType.fromRaw(tx.type),
+                        amountCents = tx.amountCents,
+                        note = tx.note
+                    )
+                }
+                .filterNot { "${it.title.lowercase()}_${it.category.lowercase()}_${it.amountCents}" in existingKeys }
+                .take(3)
+        }
     }
 
     ModalBottomSheet(
@@ -269,10 +290,14 @@ fun QuickLogPresetsSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 24.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
@@ -287,17 +312,47 @@ fun QuickLogPresetsSheet(
                     )
                 }
                 Spacer(modifier = Modifier.width(12.dp))
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Quick Log",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "1-tap logging using recent entries & presets",
+                        text = "1-tap logging with your preset prices",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .height(36.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .clickable(onClick = onManagePresets)
+                        .testTag("quick_log_manage_button")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = "Manage Quick Log items",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(
+                            text = "Manage",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
             }
 
@@ -350,70 +405,155 @@ fun QuickLogPresetsSheet(
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                presets.forEach { preset ->
-                    val accent = if (preset.type == TransactionType.INCOME) financeColors.income else financeColors.expense
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = financeColors.cardElevated,
-                        border = BorderStroke(1.dp, financeColors.cardBorder),
+            Text(
+                text = "SAVED ITEMS",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            if (configuredPresets.isEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = financeColors.cardElevated,
+                    border = BorderStroke(1.dp, financeColors.cardBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(16.dp))
-                            .clickable(enabled = selectedWalletId != 0L) {
-                                onLogPreset(selectedWalletId, preset)
-                            }
+                            .padding(horizontal = 16.dp, vertical = 18.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                        Text(
+                            text = "No saved Quick Log items",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "Add your frequent items and prices in Settings to log them in one tap.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        FilledTonalButton(
+                            onClick = onManagePresets,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.testTag("quick_log_empty_manage_button")
                         ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(accent.copy(alpha = 0.14f))
-                            ) {
-                                Icon(
-                                    imageVector = FinanceIcons.categoryIconByName(preset.category),
-                                    contentDescription = preset.category,
-                                    tint = accent,
-                                    modifier = Modifier.size(19.dp)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = preset.title,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "${preset.type.label} • ${preset.category}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Text(
-                                text = FinanceFormatters.formatCents(preset.amountCents, currencySymbol),
-                                style = MonoFigureSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = accent
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Icon(
-                                imageVector = Icons.Rounded.ChevronRight,
-                                contentDescription = "Log preset",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
+                            Text("Set Up Quick Log Items")
                         }
+                    }
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    configuredPresets.forEach { preset ->
+                        QuickLogPresetTile(
+                            preset = preset,
+                            categories = categories,
+                            currencySymbol = currencySymbol,
+                            enabled = selectedWalletId != 0L,
+                            onClick = { onLogPreset(selectedWalletId, preset) }
+                        )
+                    }
+                }
+            }
+
+            if (recentPresets.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = "RECENT ENTRIES",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    recentPresets.forEach { preset ->
+                        QuickLogPresetTile(
+                            preset = preset,
+                            categories = categories,
+                            currencySymbol = currencySymbol,
+                            enabled = selectedWalletId != 0L,
+                            onClick = { onLogPreset(selectedWalletId, preset) }
+                        )
                     }
                 }
             }
         }
     }
 }
+
+@Composable
+private fun QuickLogPresetTile(
+    preset: QuickLogPreset,
+    categories: List<CategoryEntity>,
+    currencySymbol: String,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    val financeColors = LocalFinanceColors.current
+    val typeAccent = if (preset.type == TransactionType.INCOME) financeColors.income else financeColors.expense
+    val matchedCat = remember(preset.category, categories) {
+        categories.firstOrNull { it.name.equals(preset.category, ignoreCase = true) }
+    }
+    val iconAccent = matchedCat?.let { Color(it.colorHex) } ?: typeAccent
+
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = financeColors.cardElevated,
+        border = BorderStroke(1.dp, financeColors.cardBorder),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(iconAccent.copy(alpha = 0.14f))
+            ) {
+                Icon(
+                    imageVector = FinanceIcons.resolveCategoryIcon(preset.category, categories),
+                    contentDescription = preset.category,
+                    tint = iconAccent,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = preset.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${preset.type.label} • ${preset.category}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Text(
+                text = FinanceFormatters.formatCents(preset.amountCents, currencySymbol),
+                style = MonoFigureSmall,
+                fontWeight = FontWeight.Bold,
+                color = typeAccent
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Icon(
+                imageVector = Icons.Rounded.ChevronRight,
+                contentDescription = "Log preset",
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+

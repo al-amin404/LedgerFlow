@@ -23,10 +23,14 @@ import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Insights
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Handshake
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Insights
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -36,6 +40,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -50,7 +55,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -74,10 +82,12 @@ import com.example.data.repository.LedgerRepository
 import com.example.export.ReportExporter
 import com.example.security.BiometricAuthHelper
 import com.example.ui.components.BudgetEditorDialog
-import com.example.ui.components.ContributeSavingsDialog
 import com.example.ui.components.CurrencyPickerDialog
 import com.example.ui.components.DriveSetupDiagnosticSheet
 import com.example.ui.components.FloatingPillNavBar
+import com.example.ui.components.GoalEditorWorkflowSheet
+import com.example.ui.components.GoalFundsSheet
+import com.example.ui.components.GoalManageSheet
 import com.example.ui.components.LoanEntryWorkflowSheet
 import com.example.ui.components.LoanPaymentDialog
 import com.example.ui.components.NewEntryWorkflowSheet
@@ -85,13 +95,15 @@ import com.example.ui.components.PillNavTab
 import com.example.ui.components.QuickActionsSheet
 import com.example.ui.components.QuickLogPresetsSheet
 import com.example.ui.components.RestoreConfirmationDialog
-import com.example.ui.components.SavingsGoalEditorDialog
+import com.example.ui.components.SyncConflictDialog
 import com.example.ui.components.UserNameEditorDialog
 import com.example.ui.screens.BiometricLockScreen
 import com.example.ui.screens.CategorySettingsScreen
 import com.example.ui.screens.HistoryScreen
 import com.example.ui.screens.InsightsScreen
 import com.example.ui.screens.OverviewScreen
+import com.example.ui.screens.QuickLogSettingsScreen
+import com.example.ui.screens.SavingsGoalsScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TransactionDetailsScreen
 import com.example.ui.screens.VaultScreen
@@ -111,6 +123,8 @@ import kotlinx.serialization.Serializable
 @Serializable data object SettingsRoute
 @Serializable data object WalletSettingsRoute
 @Serializable data object CategorySettingsRoute
+@Serializable data object QuickLogSettingsRoute
+@Serializable data object SavingsGoalsRoute
 @Serializable data class TransactionDetailsRoute(val txId: Long)
 
 class MainActivity : FragmentActivity() {
@@ -238,8 +252,12 @@ private fun LedgerFlowScaffold(
     var initialTxType by remember { mutableStateOf(TransactionType.EXPENSE) }
     var editingTransaction by remember { mutableStateOf<TransactionEntity?>(null) }
     var showBudgetDialog by remember { mutableStateOf(false) }
-    var showGoalDialog by remember { mutableStateOf(false) }
-    var contributingGoal by remember { mutableStateOf<SavingsGoalEntity?>(null) }
+    var showGoalEditorSheet by remember { mutableStateOf(false) }
+    var editingGoal by remember { mutableStateOf<SavingsGoalEntity?>(null) }
+    var managingGoalId by remember { mutableStateOf<Long?>(null) }
+    var fundsGoalId by remember { mutableStateOf<Long?>(null) }
+    var fundsIsWithdraw by remember { mutableStateOf(false) }
+    var pendingDeleteGoal by remember { mutableStateOf<SavingsGoalEntity?>(null) }
     var showLoanDialog by remember { mutableStateOf(false) }
     var payingLoan by remember { mutableStateOf<LoanDueEntity?>(null) }
     var showCurrencyPicker by remember { mutableStateOf(false) }
@@ -301,6 +319,17 @@ private fun LedgerFlowScaffold(
                 }
             }
         }
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, activity) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.onAppForegrounded(activity)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     val topTabs = remember {
@@ -398,9 +427,11 @@ private fun LedgerFlowScaffold(
                             OverviewScreen(
                                 state = state,
                                 onOpenSettings = { navController.navigate(SettingsRoute) },
+                                onSyncNow = { viewModel.syncNowWithDrive(activity) },
                                 onOpenWalletSettings = { navController.navigate(WalletSettingsRoute) },
                                 onOpenInsights = { navigateToTopTab(InsightsRoute) },
                                 onOpenLoans = { navigateToTopTab(VaultRoute) },
+                                onOpenGoals = { navController.navigate(SavingsGoalsRoute) },
                                 onOpenCategorySettings = { navController.navigate(CategorySettingsRoute) },
                                 onEditUserName = { showUserNameDialog = true }
                             )
@@ -428,11 +459,11 @@ private fun LedgerFlowScaffold(
                                 onDeleteBudgetClick = viewModel::deleteBudget,
                                 onShareCsv = viewModel::shareCsvReport,
                                 onSaveCsv = {
-                                    createCsvLauncher.launch("LedgerFlow_Report_${state.selectedMonthKey}.csv")
+                                    createCsvLauncher.launch("HisabBee_Report_${state.selectedMonthKey}.csv")
                                 },
                                 onSharePdf = viewModel::sharePdfReport,
                                 onSavePdf = {
-                                    createPdfLauncher.launch("LedgerFlow_Statement_${state.selectedMonthKey}.pdf")
+                                    createPdfLauncher.launch("HisabBee_Statement_${state.selectedMonthKey}.pdf")
                                 }
                             )
                         }
@@ -440,9 +471,21 @@ private fun LedgerFlowScaffold(
                         composable<VaultRoute> {
                             VaultScreen(
                                 state = state,
-                                onAddSavingsGoal = { showGoalDialog = true },
-                                onContributeGoal = { goal -> contributingGoal = goal },
-                                onDeleteGoal = viewModel::deleteSavingsGoal,
+                                onAddSavingsGoal = {
+                                    editingGoal = null
+                                    showGoalEditorSheet = true
+                                },
+                                onEditGoal = { goal ->
+                                    editingGoal = goal
+                                    showGoalEditorSheet = true
+                                },
+                                onContributeGoal = { goal ->
+                                    fundsGoalId = goal.id
+                                    fundsIsWithdraw = false
+                                },
+                                onManageGoal = { goal ->
+                                    managingGoalId = goal.id
+                                },
                                 onAddLoanDue = { showLoanDialog = true },
                                 onRecordLoanPayment = { loan -> payingLoan = loan },
                                 onDeleteLoanDue = viewModel::deleteLoanDue
@@ -460,6 +503,8 @@ private fun LedgerFlowScaffold(
                                 onEditUserName = { showUserNameDialog = true },
                                 onOpenCategorySettings = { navController.navigate(CategorySettingsRoute) },
                                 onOpenWalletSettings = { navController.navigate(WalletSettingsRoute) },
+                                onOpenQuickLogSettings = { navController.navigate(QuickLogSettingsRoute) },
+                                onOpenSavingsGoals = { navController.navigate(SavingsGoalsRoute) },
                                 onOpenBudgets = { navigateToTopTab(InsightsRoute) },
                                 onOpenCurrencyPicker = { showCurrencyPicker = true },
                                 onThemeModeChange = viewModel::setThemeMode,
@@ -468,7 +513,7 @@ private fun LedgerFlowScaffold(
                                         BiometricAuthHelper.authenticate(
                                             activity = activity,
                                             title = "Enable Biometric Lock",
-                                            subtitle = "Verify your identity to protect LedgerFlow",
+                                            subtitle = "Verify your identity to protect HisabBee",
                                             onSuccess = {
                                                 onBiometricEnabledFirstTime()
                                                 viewModel.setBiometricLockEnabled(true)
@@ -485,20 +530,20 @@ private fun LedgerFlowScaffold(
                                     closeSetupSheetOnConnect = false
                                     showDriveSetupSheet = true
                                 },
-                                onBackupFrequencyChange = viewModel::setBackupFrequency,
-                                onBackupNowToDrive = { viewModel.backupNowToDrive(activity) },
+                                onAutoSyncToggle = viewModel::setAutoSyncEnabled,
+                                onSyncNow = { viewModel.syncNowWithDrive(activity) },
                                 onRestoreFromDrive = { viewModel.fetchBackupFromDrive(activity) },
                                 onExportLocalJson = {
-                                    createJsonLauncher.launch("LedgerFlow_Backup_${System.currentTimeMillis()}.json")
+                                    createJsonLauncher.launch("HisabBee_Backup_${System.currentTimeMillis()}.json")
                                 },
                                 onImportLocalJson = {
                                     openJsonLauncher.launch(arrayOf("application/json", "*/*"))
                                 },
                                 onSavePdf = {
-                                    createPdfLauncher.launch("LedgerFlow_Statement_${state.selectedMonthKey}.pdf")
+                                    createPdfLauncher.launch("HisabBee_Statement_${state.selectedMonthKey}.pdf")
                                 },
                                 onSaveCsv = {
-                                    createCsvLauncher.launch("LedgerFlow_Report_${state.selectedMonthKey}.csv")
+                                    createCsvLauncher.launch("HisabBee_Report_${state.selectedMonthKey}.csv")
                                 }
                             )
                         }
@@ -508,7 +553,9 @@ private fun LedgerFlowScaffold(
                                 state = state,
                                 onBack = { navController.popBackStack() },
                                 onSaveWallet = viewModel::saveWallet,
-                                onDeleteWallet = viewModel::deleteWallet
+                                onReorderWallets = viewModel::reorderWallets,
+                                onDeleteWallet = viewModel::deleteWallet,
+                                onUnarchiveWallet = viewModel::unarchiveWallet
                             )
                         }
 
@@ -523,12 +570,46 @@ private fun LedgerFlowScaffold(
                             )
                         }
 
+                        composable<QuickLogSettingsRoute> {
+                            QuickLogSettingsScreen(
+                                state = state,
+                                onBack = { navController.popBackStack() },
+                                onSavePreset = viewModel::saveQuickLogPreset,
+                                onDeletePreset = viewModel::deleteQuickLogPreset,
+                                onReorderPresets = viewModel::reorderQuickLogPresets,
+                                onRestoreDefaults = viewModel::restoreDefaultQuickLogPresets,
+                                onToggleShowRecent = viewModel::setShowRecentInQuickLog
+                            )
+                        }
+
+                        composable<SavingsGoalsRoute> {
+                            SavingsGoalsScreen(
+                                state = state,
+                                onBack = { navController.popBackStack() },
+                                onAddGoal = {
+                                    editingGoal = null
+                                    showGoalEditorSheet = true
+                                },
+                                onEditGoal = { goal ->
+                                    editingGoal = goal
+                                    showGoalEditorSheet = true
+                                },
+                                onAddFunds = { goal ->
+                                    fundsGoalId = goal.id
+                                    fundsIsWithdraw = false
+                                },
+                                onManageGoal = { goal ->
+                                    managingGoalId = goal.id
+                                }
+                            )
+                        }
+
                         composable<TransactionDetailsRoute> { backStack ->
                             val route = backStack.toRoute<TransactionDetailsRoute>()
                             val tx = state.transactions.firstOrNull { it.id == route.txId }
                             TransactionDetailsScreen(
                                 tx = tx,
-                                wallets = state.wallets,
+                                wallets = state.allWallets,
                                 categories = state.categories,
                                 currencySymbol = state.preferences.currencySymbol,
                                 onBack = { navController.popBackStack() },
@@ -599,9 +680,16 @@ private fun LedgerFlowScaffold(
     if (showQuickLogSheet) {
         QuickLogPresetsSheet(
             wallets = state.wallets,
+            savedPresets = state.quickLogPresets,
+            categories = state.categories,
             recentTransactions = state.transactions,
+            showRecentEntries = state.preferences.showRecentInQuickLog,
             currencySymbol = state.preferences.currencySymbol,
             onDismiss = { showQuickLogSheet = false },
+            onManagePresets = {
+                showQuickLogSheet = false
+                navController.navigate(QuickLogSettingsRoute)
+            },
             onLogPreset = { walletId, preset ->
                 viewModel.addTransaction(
                     walletId = walletId,
@@ -619,8 +707,20 @@ private fun LedgerFlowScaffold(
     }
 
     if (showTxDialog) {
+        val editableWallets = remember(state.wallets, state.allWallets, editingTransaction) {
+            val editing = editingTransaction
+            if (editing == null) {
+                state.wallets
+            } else {
+                val activeIds = state.wallets.map { it.id }.toSet()
+                val referencedArchived = state.allWallets.filter { w ->
+                    w.id !in activeIds && (w.id == editing.walletId || w.id == editing.destinationWalletId)
+                }
+                state.wallets + referencedArchived
+            }
+        }
         NewEntryWorkflowSheet(
-            wallets = state.wallets,
+            wallets = editableWallets,
             expenseCategories = state.expenseCategories,
             incomeCategories = state.incomeCategories,
             initialType = initialTxType,
@@ -657,32 +757,115 @@ private fun LedgerFlowScaffold(
         )
     }
 
-    if (showGoalDialog) {
-        SavingsGoalEditorDialog(
+    if (showGoalEditorSheet) {
+        GoalEditorWorkflowSheet(
+            initialGoal = editingGoal,
             currencySymbol = state.preferences.currencySymbol,
-            onDismiss = { showGoalDialog = false },
-            onSave = { name, target, saved, colorHex ->
+            onDismiss = {
+                showGoalEditorSheet = false
+                editingGoal = null
+            },
+            onSave = { existingId, name, targetCents, savedCents, targetDateMillis, colorHex, iconKey, note ->
                 viewModel.saveSavingsGoal(
+                    existingId = existingId,
                     name = name,
-                    targetCents = target,
-                    savedCents = saved,
-                    walletId = null,
-                    colorHex = colorHex
+                    targetCents = targetCents,
+                    savedCents = savedCents,
+                    targetDateMillis = targetDateMillis,
+                    walletId = editingGoal?.walletId,
+                    colorHex = colorHex,
+                    iconKey = iconKey,
+                    note = note
                 )
-                showGoalDialog = false
+                showGoalEditorSheet = false
+                editingGoal = null
             }
         )
     }
 
-    contributingGoal?.let { goal ->
-        ContributeSavingsDialog(
+    val managingGoal = managingGoalId?.let { id -> state.savingsGoals.firstOrNull { it.id == id } }
+    managingGoal?.let { goal ->
+        GoalManageSheet(
+            goal = goal,
+            currencySymbol = state.preferences.currencySymbol,
+            onDismiss = { managingGoalId = null },
+            onEdit = {
+                managingGoalId = null
+                editingGoal = goal
+                showGoalEditorSheet = true
+            },
+            onDeposit = {
+                managingGoalId = null
+                fundsGoalId = goal.id
+                fundsIsWithdraw = false
+            },
+            onWithdraw = {
+                managingGoalId = null
+                fundsGoalId = goal.id
+                fundsIsWithdraw = true
+            },
+            onDelete = {
+                managingGoalId = null
+                pendingDeleteGoal = goal
+            }
+        )
+    }
+
+    val fundsGoal = fundsGoalId?.let { id -> state.savingsGoals.firstOrNull { it.id == id } }
+    fundsGoal?.let { goal ->
+        GoalFundsSheet(
             goal = goal,
             wallets = state.wallets,
+            isWithdraw = fundsIsWithdraw,
             currencySymbol = state.preferences.currencySymbol,
-            onDismiss = { contributingGoal = null },
-            onContribute = { amountCents, walletId ->
-                viewModel.contributeToSavings(goal.id, amountCents, walletId)
-                contributingGoal = null
+            onDismiss = { fundsGoalId = null },
+            onConfirm = { amountCents, walletId, timestampMillis ->
+                if (fundsIsWithdraw) {
+                    viewModel.withdrawFromSavings(goal.id, amountCents, walletId, timestampMillis)
+                } else {
+                    viewModel.contributeToSavings(goal.id, amountCents, walletId, timestampMillis)
+                }
+                fundsGoalId = null
+            }
+        )
+    }
+
+    pendingDeleteGoal?.let { goal ->
+        AlertDialog(
+            onDismissRequest = { pendingDeleteGoal = null },
+            icon = {
+                Icon(
+                    imageVector = Icons.Rounded.DeleteOutline,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error
+                )
+            },
+            title = { Text("Delete Savings Goal?") },
+            text = {
+                Text(
+                    text = "Remove savings goal '${goal.name}'? Existing wallet transactions will remain in history.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.deleteSavingsGoal(goal.id)
+                        pendingDeleteGoal = null
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier.testTag("confirm_delete_goal_button")
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteGoal = null }) {
+                    Text("Cancel")
+                }
             }
         )
     }
@@ -743,6 +926,18 @@ private fun LedgerFlowScaffold(
             snapshot = snapshot,
             onConfirm = viewModel::confirmRestoreSnapshot,
             onDismiss = viewModel::dismissRestoreSnapshot
+        )
+    }
+
+    state.pendingSyncConflict?.let { conflict ->
+        SyncConflictDialog(
+            conflict = conflict,
+            onUseCloudVersion = viewModel::resolveConflictUseCloud,
+            onKeepThisDevice = { viewModel.resolveConflictKeepLocal(activity) },
+            onSaveJsonFirst = {
+                createJsonLauncher.launch("HisabBee_ConflictBackup_${System.currentTimeMillis()}.json")
+            },
+            onDismiss = viewModel::dismissSyncConflict
         )
     }
 
