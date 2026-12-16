@@ -102,16 +102,22 @@ fun TransactionDetailsScreen(
                 IconButton(
                     onClick = onBack,
                     modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.surface)
-                        .border(1.dp, financeColors.cardBorder, CircleShape)
+                        .size(48.dp)
                         .testTag("details_back_button")
                 ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "Back"
-                    )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surface)
+                            .border(1.dp, financeColors.cardBorder, CircleShape)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Back"
+                        )
+                    }
                 }
 
                 Text(
@@ -124,20 +130,26 @@ fun TransactionDetailsScreen(
                     IconButton(
                         onClick = { showDeleteConfirm = true },
                         modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(financeColors.expense.copy(alpha = 0.14f))
-                            .border(1.dp, financeColors.expense.copy(alpha = 0.25f), CircleShape)
+                            .size(48.dp)
                             .testTag("details_delete_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
-                            contentDescription = "Delete transaction",
-                            tint = financeColors.expense
-                        )
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(financeColors.expense.copy(alpha = 0.14f))
+                                .border(1.dp, financeColors.expense.copy(alpha = 0.25f), CircleShape)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = "Delete transaction",
+                                tint = financeColors.expense
+                            )
+                        }
                     }
                 } else {
-                    Spacer(modifier = Modifier.size(44.dp))
+                    Spacer(modifier = Modifier.size(48.dp))
                 }
             }
 

@@ -125,13 +125,19 @@ fun SettingsScreen(
                     IconButton(
                         onClick = onBack,
                         modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surface)
-                            .border(1.dp, financeColors.cardBorder, CircleShape)
+                            .size(48.dp)
                             .testTag("settings_back_button")
                     ) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surface)
+                                .border(1.dp, financeColors.cardBorder, CircleShape)
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                        }
                     }
                     Text(
                         text = "Settings",
@@ -466,12 +472,12 @@ fun SettingsScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "Auto-Sync Across Devices",
+                                        text = "Auto Backup & Sync",
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.SemiBold
                                     )
                                     Text(
-                                        text = "Syncs edits & app launches over any connection while guarding against conflicts",
+                                        text = "Automatically backs up & syncs with Google Drive. Turn off to keep all records offline on this device",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )

@@ -83,6 +83,7 @@ import com.example.ui.theme.LocalFinanceColors
 import com.example.ui.theme.MonoFigureSmall
 import com.example.ui.viewmodel.LedgerUiState
 import com.example.util.FinanceFormatters
+import kotlin.math.roundToLong
 
 @Composable
 fun WalletSettingsScreen(
@@ -169,13 +170,19 @@ fun WalletSettingsScreen(
                         IconButton(
                             onClick = onBack,
                             modifier = Modifier
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.surface)
-                                .border(1.dp, financeColors.cardBorder, CircleShape)
+                                .size(48.dp)
                                 .testTag("wallet_settings_back")
                         ) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.surface)
+                                    .border(1.dp, financeColors.cardBorder, CircleShape)
+                            ) {
+                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                            }
                         }
                         Text(
                             text = "Wallets",
@@ -606,7 +613,7 @@ private fun ActiveWalletRowCard(
     val feeSummary = when {
         wallet.feeValue <= 0.0 -> null
         feeType == FeeType.PERCENT -> "Fee: ${wallet.feeValue}%"
-        else -> "Fee: ${FinanceFormatters.formatCents((wallet.feeValue * 100.0).toLong(), currency)}"
+        else -> "Fee: ${FinanceFormatters.formatCents((wallet.feeValue * 100.0).roundToLong(), currency)}"
     }
 
     Surface(

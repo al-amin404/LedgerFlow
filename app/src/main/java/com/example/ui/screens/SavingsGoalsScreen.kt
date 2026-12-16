@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -123,14 +124,19 @@ fun SavingsGoalsScreen(
                         IconButton(
                             onClick = onBack,
                             modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .size(44.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.surface)
-                                .border(1.dp, financeColors.cardBorder, CircleShape)
+                                .size(48.dp)
                                 .testTag("goals_back_button")
                         ) {
-                            Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.surface)
+                                    .border(1.dp, financeColors.cardBorder, CircleShape)
+                            ) {
+                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                            }
                         }
 
                         Box(
@@ -363,7 +369,7 @@ fun GoalFilterPillsRow(
                 color = if (selected) MaterialTheme.colorScheme.primary else financeColors.cardElevated,
                 border = if (selected) null else BorderStroke(1.dp, financeColors.cardBorder),
                 modifier = Modifier
-                    .height(42.dp)
+                    .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .clickable { onSelectTab(tab) }
                     .testTag("goal_filter_${tab.name.lowercase()}")
@@ -505,19 +511,24 @@ fun RichSavingsGoalCard(
                 IconButton(
                     onClick = onEdit,
                     modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(financeColors.cardElevated)
-                        .border(1.dp, financeColors.cardBorder, CircleShape)
+                        .size(48.dp)
                         .testTag("edit_goal_${goal.id}")
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Edit,
-                        contentDescription = "Edit ${goal.name}",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .background(financeColors.cardElevated)
+                            .border(1.dp, financeColors.cardBorder, CircleShape)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = "Edit ${goal.name}",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
 

@@ -387,7 +387,7 @@ private fun BudgetProgressCard(
                         style = MaterialTheme.typography.labelLarge,
                         color = statusColor
                     )
-                    IconButton(onClick = onDelete, modifier = Modifier.size(36.dp)) {
+                    IconButton(onClick = onDelete, modifier = Modifier.size(48.dp)) {
                         Icon(
                             Icons.Rounded.DeleteOutline,
                             contentDescription = "Delete budget",

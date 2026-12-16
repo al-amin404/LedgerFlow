@@ -55,16 +55,17 @@ class UserPreferencesRepository(private val context: Context) {
     }
 
     val preferencesFlow: Flow<UserPreferences> = appContext.ledgerDataStore.data.map { prefs ->
+        val driveEmail = prefs[Keys.DRIVE_EMAIL]
         UserPreferences(
             userName = prefs[Keys.USER_NAME] ?: "Personal Account",
             themeMode = ThemeMode.fromRaw(prefs[Keys.THEME_MODE] ?: ThemeMode.SYSTEM.name),
             biometricLockEnabled = prefs[Keys.BIOMETRIC_LOCK] ?: false,
             currencySymbol = prefs[Keys.CURRENCY_SYMBOL] ?: "$",
-            autoSyncEnabled = prefs[Keys.AUTO_SYNC_ENABLED] ?: true,
+            autoSyncEnabled = prefs[Keys.AUTO_SYNC_ENABLED] ?: !driveEmail.isNullOrBlank(),
             deviceId = prefs[Keys.DEVICE_ID] ?: "",
             lastLocalMutationMillis = prefs[Keys.LAST_LOCAL_MUTATION] ?: 0L,
             lastSyncedCloudExportMillis = prefs[Keys.LAST_SYNCED_CLOUD_EXPORT] ?: 0L,
-            connectedDriveEmail = prefs[Keys.DRIVE_EMAIL],
+            connectedDriveEmail = driveEmail,
             lastBackupTimestampMillis = prefs[Keys.LAST_BACKUP_TS],
             lastBackupStatus = prefs[Keys.LAST_BACKUP_STATUS],
             quickLogDefaultsSeeded = prefs[Keys.QUICK_LOG_DEFAULTS_SEEDED] ?: false,

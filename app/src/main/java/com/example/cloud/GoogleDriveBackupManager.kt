@@ -3,6 +3,7 @@ package com.example.cloud
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import com.example.data.model.BackupSnapshotValidator
 import com.example.data.model.LedgerFlowBackupSnapshot
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.AuthorizationResult
@@ -23,6 +24,8 @@ import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
@@ -126,7 +129,7 @@ class GoogleDriveBackupManager(private val context: Context) {
                 .build()
             httpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return@withContext null
-                val body = response.body?.string() ?: return@withContext null
+                val body = readBoundedBody(response, MAX_USERINFO_BYTES) ?: return@withContext null
                 val obj = json.parseToJsonElement(body).jsonObject
                 obj["email"]?.jsonPrimitive?.content
             }
@@ -144,14 +147,15 @@ class GoogleDriveBackupManager(private val context: Context) {
             val existing = findLatestBackupFile(accessToken)
             if (existing != null) {
                 val requestBody = payloadJson.toRequestBody(JSON_MEDIA_TYPE)
+                val safeFileId = URLEncoder.encode(existing.fileId, "UTF-8")
                 val patchReq = Request.Builder()
-                    .url("https://www.googleapis.com/upload/drive/v3/files/${existing.fileId}?uploadType=media")
+                    .url("https://www.googleapis.com/upload/drive/v3/files/$safeFileId?uploadType=media")
                     .addHeader("Authorization", "Bearer $accessToken")
                     .patch(requestBody)
                     .build()
                 httpClient.newCall(patchReq).execute().use { resp ->
                     if (!resp.isSuccessful) {
-                        throw IOException("Drive update failed (${resp.code}): ${resp.body?.string().orEmpty()}")
+                        throw IOException("Drive update failed (HTTP ${resp.code}). Please try again.")
                     }
                 }
                 Result.success("Updated $BACKUP_FILE_NAME on Google Drive")
@@ -173,7 +177,7 @@ class GoogleDriveBackupManager(private val context: Context) {
                     .build()
                 httpClient.newCall(createReq).execute().use { resp ->
                     if (!resp.isSuccessful) {
-                        throw IOException("Drive upload failed (${resp.code}): ${resp.body?.string().orEmpty()}")
+                        throw IOException("Drive upload failed (HTTP ${resp.code}). Please try again.")
                     }
                 }
                 Result.success("Uploaded $BACKUP_FILE_NAME to Google Drive")
@@ -197,18 +201,20 @@ class GoogleDriveBackupManager(private val context: Context) {
             try {
                 val existing = findLatestBackupFile(accessToken)
                     ?: return@withContext Result.success(null)
+                val safeFileId = URLEncoder.encode(existing.fileId, "UTF-8")
                 val downloadReq = Request.Builder()
-                    .url("https://www.googleapis.com/drive/v3/files/${existing.fileId}?alt=media")
+                    .url("https://www.googleapis.com/drive/v3/files/$safeFileId?alt=media")
                     .addHeader("Authorization", "Bearer $accessToken")
                     .get()
                     .build()
                 httpClient.newCall(downloadReq).execute().use { resp ->
                     if (!resp.isSuccessful) {
-                        throw IOException("Drive download failed (${resp.code}): ${resp.body?.string().orEmpty()}")
+                        throw IOException("Drive download failed (HTTP ${resp.code}). Please try again.")
                     }
-                    val body = resp.body?.string()
+                    val body = readBoundedBody(resp, BackupSnapshotValidator.MAX_BACKUP_JSON_BYTES)
                         ?: throw IOException("Empty backup file returned from Google Drive.")
                     val snapshot = json.decodeFromString<LedgerFlowBackupSnapshot>(body)
+                    BackupSnapshotValidator.validate(snapshot)
                     Result.success(snapshot)
                 }
             } catch (e: Exception) {
@@ -230,9 +236,9 @@ class GoogleDriveBackupManager(private val context: Context) {
             .build()
         httpClient.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) {
-                throw IOException("Drive query failed (${resp.code}): ${resp.body?.string().orEmpty()}")
+                throw IOException("Drive query failed (HTTP ${resp.code}). Please try again.")
             }
-            val body = resp.body?.string() ?: return null
+            val body = readBoundedBody(resp, MAX_QUERY_BYTES) ?: return null
             val files = json.parseToJsonElement(body).jsonObject["files"]?.jsonArray ?: return null
             val first = files.firstOrNull()?.jsonObject ?: return null
             val id = first["id"]?.jsonPrimitive?.content ?: return null
@@ -242,9 +248,34 @@ class GoogleDriveBackupManager(private val context: Context) {
         }
     }
 
+    private fun readBoundedBody(response: Response, maxBytes: Int): String? {
+        val body = response.body ?: return null
+        val contentLength = body.contentLength()
+        if (contentLength > maxBytes) {
+            throw IOException("Response from Google Drive exceeds the safety size limit.")
+        }
+        body.byteStream().use { input ->
+            val buffer = ByteArray(8192)
+            val output = ByteArrayOutputStream()
+            var total = 0
+            while (true) {
+                val read = input.read(buffer)
+                if (read <= 0) break
+                total += read
+                if (total > maxBytes) {
+                    throw IOException("Response from Google Drive exceeds the safety size limit.")
+                }
+                output.write(buffer, 0, read)
+            }
+            return output.toString(Charsets.UTF_8.name())
+        }
+    }
+
     companion object {
         const val BACKUP_FILE_NAME = "HisabBee_Backup.json"
         const val LEGACY_BACKUP_FILE_NAME = "LedgerFlow_Backup.json"
+        private const val MAX_USERINFO_BYTES = 64 * 1024
+        private const val MAX_QUERY_BYTES = 1024 * 1024
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
         fun evaluateSyncDecision(

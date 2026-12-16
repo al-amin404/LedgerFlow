@@ -16,6 +16,7 @@ import com.example.data.local.entity.LoanDueEntity
 import com.example.data.local.entity.SavingsGoalEntity
 import com.example.data.local.entity.TransactionEntity
 import com.example.data.local.entity.WalletEntity
+import com.example.data.model.BackupSnapshotValidator
 import com.example.data.model.LedgerFlowBackupSnapshot
 import com.example.data.model.LoanDirection
 import com.example.data.model.TransactionType
@@ -24,6 +25,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 
@@ -38,8 +40,20 @@ object ReportExporter {
         return File(context.cacheDir, "exports").apply { mkdirs() }
     }
 
+    private val FORMULA_TRIGGERS = charArrayOf('=', '+', '-', '@', '\t', '\r')
+
+    internal fun sanitizeCsvCell(value: String): String {
+        if (value.isEmpty()) return value
+        val firstRaw = value[0]
+        val firstTrimmed = value.trimStart(' ', '\t', '\r', '\n').firstOrNull()
+        val needsGuard = firstRaw in FORMULA_TRIGGERS ||
+            (firstTrimmed != null && firstTrimmed in FORMULA_TRIGGERS)
+        return if (needsGuard) "'$value" else value
+    }
+
     private fun csvEscape(value: String): String {
-        val escaped = value.replace("\"", "\"\"")
+        val guarded = sanitizeCsvCell(value)
+        val escaped = guarded.replace("\"", "\"\"")
         return "\"$escaped\""
     }
 
@@ -393,9 +407,26 @@ object ReportExporter {
         context: Context,
         uri: Uri
     ): LedgerFlowBackupSnapshot = withContext(Dispatchers.IO) {
-        val text = context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-            ?: error("Unable to read backup file")
-        json.decodeFromString<LedgerFlowBackupSnapshot>(text)
+        val text = context.contentResolver.openInputStream(uri)?.use { input ->
+            val maxBytes = BackupSnapshotValidator.MAX_BACKUP_JSON_BYTES
+            val buffer = ByteArray(8192)
+            val output = ByteArrayOutputStream()
+            var total = 0
+            while (true) {
+                val read = input.read(buffer)
+                if (read <= 0) break
+                total += read
+                if (total > maxBytes) {
+                    throw IllegalStateException("Backup file exceeds the 10 MB safety limit.")
+                }
+                output.write(buffer, 0, read)
+            }
+            output.toString(Charsets.UTF_8.name())
+        } ?: error("Unable to read backup file")
+
+        val snapshot = json.decodeFromString<LedgerFlowBackupSnapshot>(text)
+        BackupSnapshotValidator.validate(snapshot)
+        snapshot
     }
 
     fun shareFile(context: Context, uri: Uri, mimeType: String, chooserTitle: String) {

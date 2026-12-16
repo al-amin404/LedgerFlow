@@ -9,6 +9,7 @@ import com.example.data.local.entity.QuickLogPresetEntity
 import com.example.data.local.entity.SavingsGoalEntity
 import com.example.data.local.entity.TransactionEntity
 import com.example.data.local.entity.WalletEntity
+import com.example.data.model.BackupSnapshotValidator
 import com.example.data.model.DefaultCategories
 import com.example.data.model.DefaultQuickLogPresets
 import com.example.data.model.LedgerFlowBackupSnapshot
@@ -423,6 +424,7 @@ class LedgerRepository(private val db: LedgerFlowDatabase) {
     }
 
     suspend fun restoreFromBackup(snapshot: LedgerFlowBackupSnapshot) {
+        BackupSnapshotValidator.validate(snapshot)
         db.withTransaction {
             transactionDao.clearAll()
             budgetDao.clearAll()

@@ -635,7 +635,7 @@ private fun LoanDueCard(
                         )
                     }
                 }
-                IconButton(onClick = onDelete, modifier = Modifier.size(36.dp)) {
+                IconButton(onClick = onDelete, modifier = Modifier.size(48.dp)) {
                     Icon(
                         Icons.Rounded.DeleteOutline,
                         contentDescription = "Delete loan record",

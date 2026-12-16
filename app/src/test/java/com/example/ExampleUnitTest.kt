@@ -9,6 +9,7 @@ import com.example.data.local.entity.LoanDueEntity
 import com.example.data.local.entity.SavingsGoalEntity
 import com.example.data.local.entity.TransactionEntity
 import com.example.data.local.entity.WalletEntity
+import com.example.data.model.BackupSnapshotValidator
 import com.example.data.model.FeeType
 import com.example.data.model.LedgerFlowBackupSnapshot
 import com.example.data.model.LoanCategory
@@ -22,10 +23,13 @@ import com.google.android.gms.common.api.CommonStatusCodes
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.roundToLong
 
 class ExampleUnitTest {
+    private val lenientJson = Json { ignoreUnknownKeys = true }
     @Test
     fun `currency formatting, parsing, and transfer fees are accurate`() {
         assertEquals(12550L, FinanceFormatters.parseAmountToCents("125.50"))
@@ -346,7 +350,7 @@ class ExampleUnitTest {
 
         // Legacy JSON missing sortOrder defaults to 0
         val legacyJson = encoded.replace("\"sortOrder\":2,", "")
-        val decodedLegacy = Json { ignoreUnknownKeys = true }
+        val decodedLegacy = lenientJson
             .decodeFromString<LedgerFlowBackupSnapshot>(legacyJson)
         assertEquals(0, decodedLegacy.wallets[0].sortOrder)
         assertTrue(decodedLegacy.quickLogPresets.isEmpty())
@@ -428,7 +432,7 @@ class ExampleUnitTest {
         val legacyJson = encoded
             .replace("\"iconKey\":\"TROPHY\",", "")
             .replace(",\"note\":\"Vision freedom fund\"", "")
-        val decodedLegacy = Json { ignoreUnknownKeys = true }
+        val decodedLegacy = lenientJson
             .decodeFromString<LedgerFlowBackupSnapshot>(legacyJson)
         assertEquals("SAVINGS", decodedLegacy.savingsGoals.single().iconKey)
         assertEquals("", decodedLegacy.savingsGoals.single().note)
@@ -575,8 +579,109 @@ class ExampleUnitTest {
         assertEquals("Good Afternoon", FinanceFormatters.greetingForHour(14))
         assertEquals("Good Evening", FinanceFormatters.greetingForHour(19))
         assertEquals("Good Night", FinanceFormatters.greetingForHour(23))
+
+        // Verify fixed fee rounding matches binary float decimals such as 5.10 cleanly
+        val decimalFixedWallet = wallet.copy(feeType = FeeType.FIXED.name, feeValue = 5.10)
+        assertEquals(510L, FinanceFormatters.computeTransferFeeCents(decimalFixedWallet, 10_000L))
+        assertEquals(510L, (decimalFixedWallet.feeValue * 100.0).roundToLong())
+    }
+
+    @Test
+    fun `csv export neutralizes formula injection payloads across user text fields`() {
+        val monthKey = FinanceFormatters.currentMonthKey()
+        val now = System.currentTimeMillis()
+        val dangerousWallet = WalletEntity(
+            id = 1L,
+            name = "=cmd|'/C calc'!A0",
+            type = WalletType.CASH.name,
+            balanceCents = 10_000L,
+            colorHex = 0xFF0B6E4FL
+        )
+        val txs = listOf(
+            TransactionEntity(
+                id = 1L,
+                walletId = 1L,
+                type = TransactionType.EXPENSE.name,
+                category = "+SUM(1,2)",
+                amountCents = 500L,
+                note = "  =HYPERLINK(\"http://evil.example\")",
+                timestampMillis = now
+            ),
+            TransactionEntity(
+                id = 2L,
+                walletId = 1L,
+                type = TransactionType.EXPENSE.name,
+                category = "@SUM(1,1)",
+                amountCents = 500L,
+                note = "\t-1+1",
+                timestampMillis = now
+            )
+        )
+        val csv = ReportExporter.buildCsvContent(
+            monthKey = monthKey,
+            currencySymbol = "$",
+            wallets = listOf(dangerousWallet),
+            transactions = txs,
+            budgets = emptyList(),
+            goals = listOf(SavingsGoalEntity(id = 1L, name = "-MaliciousGoal", targetCents = 1000L)),
+            loans = listOf(
+                LoanDueEntity(
+                    id = 1L,
+                    direction = LoanDirection.BORROWED.name,
+                    counterparty = "\r=EvilPerson",
+                    principalCents = 1000L
+                )
+            )
+        )
+        assertTrue(csv.contains("\"'=cmd|'/C calc'!A0\""))
+        assertTrue(csv.contains("\"'+SUM(1,2)\""))
+        assertTrue(csv.contains("\"'  =HYPERLINK(\"\"http://evil.example\"\")\""))
+        assertTrue(csv.contains("\"'@SUM(1,1)\""))
+        assertTrue(csv.contains("\"'\t-1+1\""))
+        assertTrue(csv.contains("\"'-MaliciousGoal\""))
+        assertTrue(csv.contains("\"'\r=EvilPerson\""))
+    }
+
+    @Test
+    fun `backup snapshot validator rejects corrupted schema, negative values, and invalid enums`() {
+        val validSnapshot = LedgerFlowBackupSnapshot(
+            schemaVersion = 3,
+            exportedAtMillis = 1720000000000L,
+            currencySymbol = "৳",
+            wallets = listOf(WalletEntity(id = 1L, name = "Cash", type = WalletType.CASH.name, balanceCents = 100L, colorHex = 0L)),
+            transactions = listOf(TransactionEntity(id = 1L, walletId = 1L, type = TransactionType.EXPENSE.name, category = "Food", amountCents = 50L)),
+            budgets = listOf(BudgetEntity(id = 1L, category = "Food", monthKey = "2026-12", limitCents = 500L)),
+            savingsGoals = listOf(SavingsGoalEntity(id = 1L, name = "Goal", targetCents = 1000L, savedCents = 200L)),
+            loansDues = listOf(LoanDueEntity(id = 1L, direction = LoanDirection.BORROWED.name, counterparty = "Shop", principalCents = 500L, settledCents = 100L))
+        )
+        BackupSnapshotValidator.validate(validSnapshot)
+
+        assertThrows(IllegalArgumentException::class.java) {
+            BackupSnapshotValidator.validate(validSnapshot.copy(schemaVersion = 99))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            BackupSnapshotValidator.validate(
+                validSnapshot.copy(transactions = listOf(validSnapshot.transactions.first().copy(amountCents = -1L)))
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            BackupSnapshotValidator.validate(
+                validSnapshot.copy(wallets = listOf(validSnapshot.wallets.first().copy(type = "BOGUS_TYPE")))
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            BackupSnapshotValidator.validate(
+                validSnapshot.copy(loansDues = listOf(validSnapshot.loansDues.first().copy(settledCents = 9999L)))
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            BackupSnapshotValidator.validate(
+                validSnapshot.copy(budgets = listOf(validSnapshot.budgets.first().copy(monthKey = "invalid")))
+            )
+        }
     }
 }
+
 
 
 

@@ -159,14 +159,12 @@ fun LedgerFlowAppRoot(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
-    var prefsInitialized by remember { mutableStateOf(false) }
-    var biometricUnlocked by remember { mutableStateOf(true) }
+    val biometricSessionUnlocked by viewModel.biometricSessionUnlocked.collectAsStateWithLifecycle()
     var biometricError by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         val initialPrefs = UserPreferencesRepository(context).preferencesFlow.first()
-        biometricUnlocked = !initialPrefs.biometricLockEnabled
-        prefsInitialized = true
+        viewModel.initializeBiometricSessionIfNeeded(initialPrefs.biometricLockEnabled)
     }
 
     fun triggerBiometricPrompt() {
@@ -176,7 +174,7 @@ fun LedgerFlowAppRoot(
             title = activity.getString(R.string.biometric_lock_title),
             subtitle = activity.getString(R.string.biometric_lock_subtitle),
             onSuccess = {
-                biometricUnlocked = true
+                viewModel.markBiometricSessionUnlocked()
                 biometricError = null
             },
             onError = { msg ->
@@ -185,8 +183,8 @@ fun LedgerFlowAppRoot(
         )
     }
 
-    LaunchedEffect(prefsInitialized, state.preferences.biometricLockEnabled) {
-        if (prefsInitialized && state.preferences.biometricLockEnabled && !biometricUnlocked) {
+    LaunchedEffect(biometricSessionUnlocked, state.preferences.biometricLockEnabled) {
+        if (state.preferences.biometricLockEnabled && biometricSessionUnlocked == false) {
             triggerBiometricPrompt()
         }
     }
@@ -214,9 +212,9 @@ fun LedgerFlowAppRoot(
     }
 
     LedgerFlowTheme(darkTheme = darkTheme) {
-        if (!prefsInitialized) {
+        if (biometricSessionUnlocked == null) {
             Box(modifier = Modifier.fillMaxSize())
-        } else if (state.preferences.biometricLockEnabled && !biometricUnlocked) {
+        } else if (state.preferences.biometricLockEnabled && biometricSessionUnlocked == false) {
             BiometricLockScreen(
                 errorMessage = biometricError,
                 onUnlockClick = { triggerBiometricPrompt() }
@@ -226,7 +224,7 @@ fun LedgerFlowAppRoot(
                 activity = activity,
                 viewModel = viewModel,
                 onBiometricEnabledFirstTime = {
-                    biometricUnlocked = true
+                    viewModel.markBiometricSessionUnlocked()
                 }
             )
         }

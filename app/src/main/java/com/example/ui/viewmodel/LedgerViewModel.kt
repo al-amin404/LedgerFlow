@@ -200,8 +200,21 @@ class LedgerViewModel(
     private val syncMutex = Mutex()
     private var autoSyncJob: Job? = null
 
+    private val _biometricSessionUnlocked = MutableStateFlow<Boolean?>(null)
+    val biometricSessionUnlocked: StateFlow<Boolean?> = _biometricSessionUnlocked
+
     private val _events = MutableSharedFlow<UiEvent>(extraBufferCapacity = 8)
     val events: SharedFlow<UiEvent> = _events.asSharedFlow()
+
+    fun initializeBiometricSessionIfNeeded(biometricLockEnabled: Boolean) {
+        if (_biometricSessionUnlocked.value == null) {
+            _biometricSessionUnlocked.value = !biometricLockEnabled
+        }
+    }
+
+    fun markBiometricSessionUnlocked() {
+        _biometricSessionUnlocked.value = true
+    }
 
     init {
         viewModelScope.launch {
@@ -932,8 +945,9 @@ class LedgerViewModel(
             BackupScheduler.cancelPendingSync(appContext)
             pendingSyncConflict.value = null
             driveSetupError.value = null
+            prefsRepo.setAutoSyncEnabled(false)
             prefsRepo.setConnectedDriveEmail(null)
-            _events.emit(UiEvent.ShowMessage("Google Drive disconnected"))
+            _events.emit(UiEvent.ShowMessage("Google Drive disconnected — records kept offline"))
         }
     }
 
@@ -1065,6 +1079,7 @@ class LedgerViewModel(
 
         when (action) {
             DrivePendingAction.ConnectAndSync -> {
+                prefsRepo.setAutoSyncEnabled(true)
                 isDriveBusy.value = false
                 performTwoWaySync(
                     interactiveContext = appContext,

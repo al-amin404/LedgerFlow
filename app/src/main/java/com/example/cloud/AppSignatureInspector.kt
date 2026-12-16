@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
+import com.example.BuildConfig
 import java.security.MessageDigest
 
 data class AppSigningInfo(
@@ -22,7 +23,7 @@ object AppSignatureInspector {
         val pm = context.packageManager
         val isDebugBuild = (context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
 
-        var versionName = "1.0"
+        var versionName = BuildConfig.VERSION_NAME
         var certBytes: ByteArray? = null
 
         try {
@@ -33,7 +34,7 @@ object AppSignatureInspector {
                 } else {
                     pm.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES)
                 }
-                versionName = pkgInfo.versionName ?: "1.0"
+                versionName = pkgInfo.versionName ?: BuildConfig.VERSION_NAME
                 val signingInfo = pkgInfo.signingInfo
                 val signers = signingInfo?.apkContentsSigners
                     ?.takeIf { it.isNotEmpty() }
@@ -41,7 +42,7 @@ object AppSignatureInspector {
                 certBytes = signers?.firstOrNull()?.toByteArray()
             } else {
                 val pkgInfo = pm.getPackageInfo(packageName, PackageManager.GET_SIGNATURES)
-                versionName = pkgInfo.versionName ?: "1.0"
+                versionName = pkgInfo.versionName ?: BuildConfig.VERSION_NAME
                 certBytes = pkgInfo.signatures?.firstOrNull()?.toByteArray()
             }
         } catch (_: Exception) {
