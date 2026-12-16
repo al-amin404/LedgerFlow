@@ -35,6 +35,9 @@ import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.repository.LedgerRepository
 import com.example.data.repository.WalletRemovalResult
 import com.example.export.ReportExporter
+import com.example.update.GitHubReleaseUpdate
+import com.example.update.GitHubUpdateManager
+import com.example.update.UpdateCheckOutcome
 import com.example.util.FinanceFormatters
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -132,7 +135,8 @@ data class LedgerUiState(
     val pendingRestoreSnapshot: LedgerFlowBackupSnapshot? = null,
     val pendingSyncConflict: SyncConflictState? = null,
     val appSigningInfo: AppSigningInfo? = null,
-    val driveSetupError: DriveAuthOutcome.ConfigurationError? = null
+    val driveSetupError: DriveAuthOutcome.ConfigurationError? = null,
+    val appUpdate: AppUpdateState = AppUpdateState()
 ) {
     val hasActiveAdvancedFilters: Boolean
         get() = selectedWalletFilterId != null ||
@@ -142,11 +146,30 @@ data class LedgerUiState(
             searchQuery.isNotBlank()
 }
 
+data class AppUpdateState(
+    val isChecking: Boolean = false,
+    val statusMessage: String? = null,
+    val lastCheckedMillis: Long? = null,
+    val availableRelease: GitHubReleaseUpdate? = null,
+    val showUpdateDialog: Boolean = false,
+    val isDownloading: Boolean = false,
+    val downloadedBytes: Long = 0L,
+    val totalBytes: Long = 0L,
+    val stageLabel: String? = null,
+    val verifiedApkUri: Uri? = null,
+    val verifiedSha256: String? = null,
+    val downloadError: String? = null,
+    val needsUnknownSourcesPermission: Boolean = false
+)
+
 sealed interface UiEvent {
     data class ShowMessage(val text: String) : UiEvent
     data class LaunchDriveConsent(val pendingIntent: PendingIntent) : UiEvent
     data object OpenDriveSetupGuide : UiEvent
     data class ShareFile(val uri: Uri, val mimeType: String, val title: String) : UiEvent
+    data class LaunchApkInstaller(val apkUri: Uri) : UiEvent
+    data object RequestUnknownSourcesPermission : UiEvent
+    data class OpenExternalUrl(val url: String) : UiEvent
 }
 
 private data class AdvancedFilterCriteria(
@@ -165,7 +188,8 @@ private data class FilterState(
     val isDriveBusy: Boolean = false,
     val pendingRestore: LedgerFlowBackupSnapshot? = null,
     val pendingSyncConflict: SyncConflictState? = null,
-    val driveSetupError: DriveAuthOutcome.ConfigurationError? = null
+    val driveSetupError: DriveAuthOutcome.ConfigurationError? = null,
+    val appUpdate: AppUpdateState = AppUpdateState()
 )
 
 private data class DomainBundle(
@@ -183,7 +207,8 @@ class LedgerViewModel(
     private val repository: LedgerRepository,
     private val prefsRepo: UserPreferencesRepository,
     private val driveManager: GoogleDriveBackupManager,
-    private val appContext: Context
+    private val appContext: Context,
+    private val updateManager: GitHubUpdateManager = GitHubUpdateManager(appContext)
 ) : ViewModel() {
 
     private val selectedMonthKey = MutableStateFlow(FinanceFormatters.currentMonthKey())
@@ -194,11 +219,13 @@ class LedgerViewModel(
     private val pendingRestoreSnapshot = MutableStateFlow<LedgerFlowBackupSnapshot?>(null)
     private val pendingSyncConflict = MutableStateFlow<SyncConflictState?>(null)
     private val driveSetupError = MutableStateFlow<DriveAuthOutcome.ConfigurationError?>(null)
+    private val appUpdateState = MutableStateFlow(AppUpdateState())
     private val signingInfo: AppSigningInfo by lazy { AppSignatureInspector.inspect(appContext) }
     private var pendingDriveAction: DrivePendingAction? = null
     private var pendingRestoreFromDrive = false
     private val syncMutex = Mutex()
     private var autoSyncJob: Job? = null
+    private var updateDownloadJob: Job? = null
 
     private val _biometricSessionUnlocked = MutableStateFlow<Boolean?>(null)
     val biometricSessionUnlocked: StateFlow<Boolean?> = _biometricSessionUnlocked
@@ -236,7 +263,8 @@ class LedgerViewModel(
         isDriveBusy,
         pendingRestoreSnapshot,
         pendingSyncConflict,
-        driveSetupError
+        driveSetupError,
+        appUpdateState
     ) { arr ->
         @Suppress("UNCHECKED_CAST")
         FilterState(
@@ -247,7 +275,8 @@ class LedgerViewModel(
             isDriveBusy = arr[4] as Boolean,
             pendingRestore = arr[5] as LedgerFlowBackupSnapshot?,
             pendingSyncConflict = arr[6] as SyncConflictState?,
-            driveSetupError = arr[7] as DriveAuthOutcome.ConfigurationError?
+            driveSetupError = arr[7] as DriveAuthOutcome.ConfigurationError?,
+            appUpdate = arr[8] as AppUpdateState
         )
     }
 
@@ -445,7 +474,8 @@ class LedgerViewModel(
             pendingRestoreSnapshot = filter.pendingRestore,
             pendingSyncConflict = filter.pendingSyncConflict,
             appSigningInfo = signingInfo,
-            driveSetupError = filter.driveSetupError
+            driveSetupError = filter.driveSetupError,
+            appUpdate = filter.appUpdate
         )
     }.stateIn(
         scope = viewModelScope,
@@ -1456,6 +1486,180 @@ class LedgerViewModel(
             } catch (e: Exception) {
                 _events.emit(UiEvent.ShowMessage(e.localizedMessage ?: "Invalid backup file"))
             }
+        }
+    }
+
+    fun checkForUpdates() {
+        val current = appUpdateState.value
+        if (current.isChecking || current.isDownloading) return
+
+        viewModelScope.launch {
+            appUpdateState.value = current.copy(
+                isChecking = true,
+                downloadError = null,
+                statusMessage = "Checking ${GitHubUpdateManager.GITHUB_OWNER}/${GitHubUpdateManager.GITHUB_REPO}..."
+            )
+            when (val outcome = updateManager.checkForUpdates()) {
+                is UpdateCheckOutcome.UpdateAvailable -> {
+                    val isSameCached = current.availableRelease?.tagName == outcome.release.tagName &&
+                        current.verifiedApkUri != null
+                    appUpdateState.value = AppUpdateState(
+                        isChecking = false,
+                        statusMessage = "Update available: ${outcome.release.tagName}",
+                        lastCheckedMillis = System.currentTimeMillis(),
+                        availableRelease = outcome.release,
+                        showUpdateDialog = true,
+                        verifiedApkUri = if (isSameCached) current.verifiedApkUri else null,
+                        verifiedSha256 = if (isSameCached) current.verifiedSha256 else null
+                    )
+                }
+                is UpdateCheckOutcome.UpToDate -> {
+                    appUpdateState.value = AppUpdateState(
+                        isChecking = false,
+                        statusMessage = "You're up to date (v${outcome.currentVersion})",
+                        lastCheckedMillis = System.currentTimeMillis(),
+                        availableRelease = null,
+                        showUpdateDialog = false
+                    )
+                    _events.emit(UiEvent.ShowMessage("HisabBee v${outcome.currentVersion} is up to date"))
+                }
+                is UpdateCheckOutcome.Error -> {
+                    appUpdateState.value = current.copy(
+                        isChecking = false,
+                        lastCheckedMillis = System.currentTimeMillis(),
+                        statusMessage = outcome.message
+                    )
+                    _events.emit(UiEvent.ShowMessage(outcome.message))
+                }
+            }
+        }
+    }
+
+    fun openAvailableUpdateDialog() {
+        val current = appUpdateState.value
+        if (current.availableRelease != null) {
+            appUpdateState.value = current.copy(showUpdateDialog = true)
+        }
+    }
+
+    fun dismissUpdateDialog() {
+        updateDownloadJob?.cancel()
+        updateDownloadJob = null
+        val current = appUpdateState.value
+        appUpdateState.value = current.copy(
+            showUpdateDialog = false,
+            isDownloading = false,
+            stageLabel = if (current.isDownloading) null else current.stageLabel
+        )
+    }
+
+    fun downloadAndInstallUpdate() {
+        val current = appUpdateState.value
+        val release = current.availableRelease ?: return
+        if (current.isDownloading) return
+
+        val readyUri = current.verifiedApkUri
+        if (readyUri != null) {
+            viewModelScope.launch {
+                launchInstallerOrRequestPermission(readyUri)
+            }
+            return
+        }
+
+        updateDownloadJob?.cancel()
+        updateDownloadJob = viewModelScope.launch {
+            appUpdateState.value = appUpdateState.value.copy(
+                isDownloading = true,
+                downloadedBytes = 0L,
+                totalBytes = release.apkSizeBytes.coerceAtLeast(0L),
+                stageLabel = "Preparing update...",
+                downloadError = null,
+                needsUnknownSourcesPermission = false
+            )
+            val result = updateManager.downloadAndVerifyUpdate(
+                release = release,
+                onStageChange = { stage ->
+                    appUpdateState.value = appUpdateState.value.copy(stageLabel = stage)
+                },
+                onProgress = { downloaded, total ->
+                    appUpdateState.value = appUpdateState.value.copy(
+                        downloadedBytes = downloaded,
+                        totalBytes = total
+                    )
+                }
+            )
+            result.fold(
+                onSuccess = { verified ->
+                    appUpdateState.value = appUpdateState.value.copy(
+                        isDownloading = false,
+                        stageLabel = "SHA-256 verified",
+                        verifiedApkUri = verified.apkUri,
+                        verifiedSha256 = verified.sha256Hex,
+                        downloadError = null
+                    )
+                    launchInstallerOrRequestPermission(verified.apkUri)
+                },
+                onFailure = { err ->
+                    appUpdateState.value = appUpdateState.value.copy(
+                        isDownloading = false,
+                        stageLabel = null,
+                        verifiedApkUri = null,
+                        verifiedSha256 = null,
+                        downloadError = err.localizedMessage ?: "Failed to download or verify APK."
+                    )
+                }
+            )
+        }
+    }
+
+    fun onUnknownSourcesPermissionResult() {
+        val current = appUpdateState.value
+        val readyUri = current.verifiedApkUri ?: return
+        viewModelScope.launch {
+            if (canInstallUnknownApps()) {
+                appUpdateState.value = current.copy(
+                    needsUnknownSourcesPermission = false,
+                    downloadError = null
+                )
+                _events.emit(UiEvent.LaunchApkInstaller(readyUri))
+            } else {
+                appUpdateState.value = current.copy(
+                    needsUnknownSourcesPermission = true,
+                    downloadError = "Allow 'Install unknown apps' for HisabBee to install the verified APK."
+                )
+            }
+        }
+    }
+
+    fun openUpdateReleaseInBrowser() {
+        val url = appUpdateState.value.availableRelease?.htmlUrl ?: GitHubUpdateManager.RELEASES_PAGE_URL
+        if (!GitHubUpdateManager.isTrustedGitHubUrl(url)) return
+        viewModelScope.launch {
+            _events.emit(UiEvent.OpenExternalUrl(url))
+        }
+    }
+
+    private suspend fun launchInstallerOrRequestPermission(apkUri: Uri) {
+        if (canInstallUnknownApps()) {
+            appUpdateState.value = appUpdateState.value.copy(
+                needsUnknownSourcesPermission = false,
+                downloadError = null
+            )
+            _events.emit(UiEvent.LaunchApkInstaller(apkUri))
+        } else {
+            appUpdateState.value = appUpdateState.value.copy(
+                needsUnknownSourcesPermission = true,
+                downloadError = null
+            )
+            _events.emit(UiEvent.RequestUnknownSourcesPermission)
+        }
+    }
+
+    private fun canInstallUnknownApps(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            appContext.packageManager.canRequestPackageInstalls()
+        } else {
+            true
         }
     }
 

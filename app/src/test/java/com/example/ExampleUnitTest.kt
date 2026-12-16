@@ -18,14 +18,19 @@ import com.example.data.model.SupportedCurrencies
 import com.example.data.model.TransactionType
 import com.example.data.model.WalletType
 import com.example.export.ReportExporter
+import com.example.update.GitHubUpdateManager
+import com.example.update.UpdateCheckOutcome
 import com.example.util.FinanceFormatters
 import com.google.android.gms.common.api.CommonStatusCodes
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 import kotlin.math.roundToLong
 
 class ExampleUnitTest {
@@ -679,6 +684,92 @@ class ExampleUnitTest {
                 validSnapshot.copy(budgets = listOf(validSnapshot.budgets.first().copy(monthKey = "invalid")))
             )
         }
+    }
+
+    @Test
+    fun `github updater validates versions, trusted hosts, release assets, and sha256 digests`() {
+        // Semantic version comparison
+        assertTrue(GitHubUpdateManager.isNewerVersion("v1.3.0", "1.2.0"))
+        assertTrue(GitHubUpdateManager.isNewerVersion("1.10.0", "1.2.0"))
+        assertTrue(GitHubUpdateManager.isNewerVersion("v1.2.0", "1.2.0-beta"))
+        assertFalse(GitHubUpdateManager.isNewerVersion("v1.2.0", "1.2.0"))
+        assertFalse(GitHubUpdateManager.isNewerVersion("v1.2.0-rc1", "1.2.0"))
+        assertFalse(GitHubUpdateManager.isNewerVersion("v1.1.5", "1.2.0"))
+
+        // Trusted GitHub HTTPS hosts only
+        assertTrue(GitHubUpdateManager.isTrustedGitHubUrl("https://api.github.com/repos/al-amin404/LedgerFlow/releases/latest"))
+        assertTrue(GitHubUpdateManager.isTrustedGitHubUrl("https://github.com/al-amin404/LedgerFlow/releases/download/v1.3.0/HisabBee-v1.3.0.apk"))
+        assertTrue(GitHubUpdateManager.isTrustedGitHubUrl("https://objects.githubusercontent.com/github-production-release-asset/123"))
+        assertTrue(GitHubUpdateManager.isTrustedGitHubUrl("https://release-assets.githubusercontent.com/123"))
+        assertFalse(GitHubUpdateManager.isTrustedGitHubUrl("http://github.com/al-amin404/LedgerFlow/releases"))
+        assertFalse(GitHubUpdateManager.isTrustedGitHubUrl("https://evil.com/HisabBee.apk"))
+        assertFalse(GitHubUpdateManager.isTrustedGitHubUrl("https://github.com.evil.com/HisabBee.apk"))
+
+        // SHA-256 parsing and digest calculation
+        val expectedHex = "a".repeat(64)
+        assertEquals(expectedHex, GitHubUpdateManager.parseSha256Text("$expectedHex  HisabBee-v1.3.0.apk"))
+        assertEquals(expectedHex, GitHubUpdateManager.parseSha256Text("sha256:${expectedHex.uppercase()}"))
+        assertNull(GitHubUpdateManager.parseSha256Text("not-a-valid-hash"))
+
+        val tempFile = File.createTempFile("hisabbee-update-test", ".apk")
+        try {
+            tempFile.writeText("hisabbee-apk-payload", Charsets.UTF_8)
+            val digest = GitHubUpdateManager.computeSha256(tempFile)
+            assertEquals(64, digest.length)
+            assertEquals(digest, GitHubUpdateManager.computeSha256(tempFile))
+            assertFalse(digest == expectedHex)
+        } finally {
+            tempFile.delete()
+        }
+
+        // Release JSON parsing: UpdateAvailable, UpToDate, and missing APK Error
+        val validReleaseJson = """
+            {
+              "tag_name": "v1.3.0",
+              "name": "HisabBee v1.3.0",
+              "body": "- Added GitHub self-updater",
+              "html_url": "https://github.com/al-amin404/LedgerFlow/releases/tag/v1.3.0",
+              "published_at": "2026-12-16T08:00:00Z",
+              "draft": false,
+              "prerelease": false,
+              "assets": [
+                {
+                  "name": "HisabBee-v1.3.0.apk",
+                  "size": 12345678,
+                  "browser_download_url": "https://github.com/al-amin404/LedgerFlow/releases/download/v1.3.0/HisabBee-v1.3.0.apk",
+                  "digest": "sha256:$expectedHex"
+                },
+                {
+                  "name": "HisabBee-v1.3.0.apk.sha256",
+                  "size": 90,
+                  "browser_download_url": "https://github.com/al-amin404/LedgerFlow/releases/download/v1.3.0/HisabBee-v1.3.0.apk.sha256"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val available = GitHubUpdateManager.parseLatestRelease(validReleaseJson, "1.2.0")
+        assertTrue(available is UpdateCheckOutcome.UpdateAvailable)
+        val release = (available as UpdateCheckOutcome.UpdateAvailable).release
+        assertEquals("v1.3.0", release.tagName)
+        assertEquals("HisabBee-v1.3.0.apk", release.apkName)
+        assertEquals(expectedHex, release.inlineSha256)
+        assertTrue(release.sha256AssetUrl?.endsWith(".apk.sha256") == true)
+
+        val upToDate = GitHubUpdateManager.parseLatestRelease(validReleaseJson, "1.3.0")
+        assertTrue(upToDate is UpdateCheckOutcome.UpToDate)
+
+        val noApkJson = """
+            {
+              "tag_name": "v1.3.0",
+              "name": "HisabBee v1.3.0",
+              "body": "Notes",
+              "html_url": "https://github.com/al-amin404/LedgerFlow/releases/tag/v1.3.0",
+              "assets": []
+            }
+        """.trimIndent()
+        val missingApk = GitHubUpdateManager.parseLatestRelease(noApkJson, "1.2.0")
+        assertTrue(missingApk is UpdateCheckOutcome.Error)
     }
 }
 

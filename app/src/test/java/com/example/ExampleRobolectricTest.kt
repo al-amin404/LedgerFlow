@@ -38,8 +38,8 @@ class ExampleRobolectricTest {
   fun `build config and signature inspector reflect HisabBee app identity`() {
     val context = ApplicationProvider.getApplicationContext<Context>()
     assertEquals("com.aistudio.ledgerflow.kpxmrv", BuildConfig.APPLICATION_ID)
-    assertEquals(3, BuildConfig.VERSION_CODE)
-    assertEquals("1.1.0", BuildConfig.VERSION_NAME)
+    assertEquals(4, BuildConfig.VERSION_CODE)
+    assertEquals("1.2.0", BuildConfig.VERSION_NAME)
 
     val info = AppSignatureInspector.inspect(context)
     assertEquals(context.packageName, info.packageName)

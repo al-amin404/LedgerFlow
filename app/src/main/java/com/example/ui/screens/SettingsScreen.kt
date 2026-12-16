@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -41,6 +42,7 @@ import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PieChart
 import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
@@ -67,10 +69,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.data.model.ThemeMode
 import com.example.security.BiometricAvailability
 import com.example.ui.theme.LocalFinanceColors
 import com.example.ui.viewmodel.LedgerUiState
+import com.example.update.GitHubUpdateManager
 import com.example.util.FinanceFormatters
 
 @Composable
@@ -97,6 +101,8 @@ fun SettingsScreen(
     onImportLocalJson: () -> Unit,
     onSavePdf: () -> Unit,
     onSaveCsv: () -> Unit,
+    onCheckForUpdates: () -> Unit,
+    onViewAvailableUpdate: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val prefs = state.preferences
@@ -603,6 +609,92 @@ fun SettingsScreen(
                                 Icon(Icons.Rounded.TableChart, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("Save CSV")
+                            }
+                        }
+                    }
+                }
+            }
+
+            // App Updates (GitHub Releases)
+            item {
+                val updateState = state.appUpdate
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, financeColors.cardBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_app_updates_card")
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.padding(16.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.SystemUpdate,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("App Updates", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    text = "Installed v${BuildConfig.VERSION_NAME} • GitHub (${GitHubUpdateManager.GITHUB_OWNER}/${GitHubUpdateManager.GITHUB_REPO})",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (updateState.isChecking || updateState.isDownloading) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(22.dp),
+                                    strokeWidth = 2.dp
+                                )
+                            }
+                        }
+
+                        if (!updateState.statusMessage.isNullOrBlank()) {
+                            val checkedSuffix = updateState.lastCheckedMillis?.let { ts ->
+                                " • ${FinanceFormatters.formatDateTime(ts)}"
+                            }.orEmpty()
+                            Text(
+                                text = "${updateState.statusMessage}$checkedSuffix",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (updateState.availableRelease != null) {
+                                    financeColors.income
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
+
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Button(
+                                onClick = onCheckForUpdates,
+                                enabled = !updateState.isChecking && !updateState.isDownloading,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .testTag("check_updates_button")
+                            ) {
+                                Icon(Icons.Rounded.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(if (updateState.isChecking) "Checking..." else "Check for Updates")
+                            }
+
+                            updateState.availableRelease?.let { available ->
+                                FilledTonalButton(
+                                    onClick = onViewAvailableUpdate,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("view_available_update_button")
+                                ) {
+                                    Text("View ${available.tagName}")
+                                }
                             }
                         }
                     }

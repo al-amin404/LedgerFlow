@@ -1,7 +1,12 @@
 package com.example
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.graphics.Color as AndroidColor
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -96,6 +101,7 @@ import com.example.ui.components.QuickActionsSheet
 import com.example.ui.components.QuickLogPresetsSheet
 import com.example.ui.components.RestoreConfirmationDialog
 import com.example.ui.components.SyncConflictDialog
+import com.example.ui.components.UpdateAvailableDialog
 import com.example.ui.components.UserNameEditorDialog
 import com.example.ui.screens.BiometricLockScreen
 import com.example.ui.screens.CategorySettingsScreen
@@ -293,6 +299,12 @@ private fun LedgerFlowScaffold(
         uri?.let { viewModel.importLocalJsonFromUri(it) }
     }
 
+    val unknownSourcesLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        viewModel.onUnknownSourcesPermissionResult()
+    }
+
     LaunchedEffect(state.preferences.connectedDriveEmail) {
         if (closeSetupSheetOnConnect && state.preferences.connectedDriveEmail != null) {
             showDriveSetupSheet = false
@@ -314,6 +326,41 @@ private fun LedgerFlowScaffold(
                 }
                 is UiEvent.ShareFile -> {
                     ReportExporter.shareFile(context, event.uri, event.mimeType, event.title)
+                }
+                is UiEvent.LaunchApkInstaller -> {
+                    val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(event.apkUri, "application/vnd.android.package-archive")
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    try {
+                        context.startActivity(installIntent)
+                    } catch (_: ActivityNotFoundException) {
+                        snackbarHostState.showSnackbar("No package installer available on this device.")
+                    }
+                }
+                is UiEvent.RequestUnknownSourcesPermission -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        val permIntent = Intent(
+                            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:${context.packageName}")
+                        )
+                        try {
+                            unknownSourcesLauncher.launch(permIntent)
+                        } catch (_: ActivityNotFoundException) {
+                            snackbarHostState.showSnackbar("Enable Install unknown apps for HisabBee in Android Settings.")
+                        }
+                    }
+                }
+                is UiEvent.OpenExternalUrl -> {
+                    val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(event.url)).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    try {
+                        context.startActivity(browserIntent)
+                    } catch (_: ActivityNotFoundException) {
+                        snackbarHostState.showSnackbar("No web browser found to open GitHub Releases.")
+                    }
                 }
             }
         }
@@ -542,7 +589,9 @@ private fun LedgerFlowScaffold(
                                 },
                                 onSaveCsv = {
                                     createCsvLauncher.launch("HisabBee_Report_${state.selectedMonthKey}.csv")
-                                }
+                                },
+                                onCheckForUpdates = viewModel::checkForUpdates,
+                                onViewAvailableUpdate = viewModel::openAvailableUpdateDialog
                             )
                         }
 
@@ -952,6 +1001,17 @@ private fun LedgerFlowScaffold(
                 showDriveSetupSheet = false
                 closeSetupSheetOnConnect = false
             }
+        )
+    }
+
+    val availableRelease = state.appUpdate.availableRelease
+    if (state.appUpdate.showUpdateDialog && availableRelease != null) {
+        UpdateAvailableDialog(
+            updateState = state.appUpdate,
+            release = availableRelease,
+            onDownloadAndInstall = viewModel::downloadAndInstallUpdate,
+            onOpenGitHub = viewModel::openUpdateReleaseInBrowser,
+            onDismiss = viewModel::dismissUpdateDialog
         )
     }
 }
