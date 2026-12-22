@@ -39,6 +39,7 @@ import com.example.update.GitHubReleaseUpdate
 import com.example.update.GitHubUpdateManager
 import com.example.update.UpdateCheckOutcome
 import com.example.util.FinanceFormatters
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -48,6 +49,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -136,7 +138,8 @@ data class LedgerUiState(
     val pendingSyncConflict: SyncConflictState? = null,
     val appSigningInfo: AppSigningInfo? = null,
     val driveSetupError: DriveAuthOutcome.ConfigurationError? = null,
-    val appUpdate: AppUpdateState = AppUpdateState()
+    val appUpdate: AppUpdateState = AppUpdateState(),
+    val effectiveHideBalances: Boolean = false
 ) {
     val hasActiveAdvancedFilters: Boolean
         get() = selectedWalletFilterId != null ||
@@ -189,7 +192,8 @@ private data class FilterState(
     val pendingRestore: LedgerFlowBackupSnapshot? = null,
     val pendingSyncConflict: SyncConflictState? = null,
     val driveSetupError: DriveAuthOutcome.ConfigurationError? = null,
-    val appUpdate: AppUpdateState = AppUpdateState()
+    val appUpdate: AppUpdateState = AppUpdateState(),
+    val balanceVisibilityToggled: Boolean = false
 )
 
 private data class DomainBundle(
@@ -220,6 +224,7 @@ class LedgerViewModel(
     private val pendingSyncConflict = MutableStateFlow<SyncConflictState?>(null)
     private val driveSetupError = MutableStateFlow<DriveAuthOutcome.ConfigurationError?>(null)
     private val appUpdateState = MutableStateFlow(AppUpdateState())
+    private val balanceVisibilityToggled = MutableStateFlow(false)
     private val signingInfo: AppSigningInfo by lazy { AppSignatureInspector.inspect(appContext) }
     private var pendingDriveAction: DrivePendingAction? = null
     private var pendingRestoreFromDrive = false
@@ -264,7 +269,8 @@ class LedgerViewModel(
         pendingRestoreSnapshot,
         pendingSyncConflict,
         driveSetupError,
-        appUpdateState
+        appUpdateState,
+        balanceVisibilityToggled
     ) { arr ->
         @Suppress("UNCHECKED_CAST")
         FilterState(
@@ -276,7 +282,8 @@ class LedgerViewModel(
             pendingRestore = arr[5] as LedgerFlowBackupSnapshot?,
             pendingSyncConflict = arr[6] as SyncConflictState?,
             driveSetupError = arr[7] as DriveAuthOutcome.ConfigurationError?,
-            appUpdate = arr[8] as AppUpdateState
+            appUpdate = arr[8] as AppUpdateState,
+            balanceVisibilityToggled = arr[9] as Boolean
         )
     }
 
@@ -475,9 +482,10 @@ class LedgerViewModel(
             pendingSyncConflict = filter.pendingSyncConflict,
             appSigningInfo = signingInfo,
             driveSetupError = filter.driveSetupError,
-            appUpdate = filter.appUpdate
+            appUpdate = filter.appUpdate,
+            effectiveHideBalances = domain.prefs.hideBalances xor filter.balanceVisibilityToggled
         )
-    }.stateIn(
+    }.flowOn(Dispatchers.Default).stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5000L),
         initialValue = LedgerUiState()
@@ -906,14 +914,23 @@ class LedgerViewModel(
                 )
             )
             markLocalEditedAndQueueSync()
-            _events.emit(UiEvent.ShowMessage("${direction.label} record saved"))
+            _events.emit(
+                UiEvent.ShowMessage(
+                    if (existingId == 0L) "${direction.label} record saved" else "${direction.label} record updated"
+                )
+            )
         }
     }
 
-    fun recordLoanPayment(loanId: Long, paymentCents: Long, walletId: Long?) {
+    fun recordLoanPayment(
+        loanId: Long,
+        paymentCents: Long,
+        walletId: Long?,
+        timestampMillis: Long = System.currentTimeMillis()
+    ) {
         if (paymentCents <= 0L) return
         viewModelScope.launch {
-            repository.recordLoanPayment(loanId, paymentCents, walletId)
+            repository.recordLoanPayment(loanId, paymentCents, walletId, timestampMillis)
             markLocalEditedAndQueueSync()
             _events.emit(UiEvent.ShowMessage("Payment recorded"))
         }
@@ -945,6 +962,15 @@ class LedgerViewModel(
 
     fun setBiometricLockEnabled(enabled: Boolean) {
         viewModelScope.launch { prefsRepo.setBiometricLockEnabled(enabled) }
+    }
+
+    fun setHideBalances(enabled: Boolean) {
+        balanceVisibilityToggled.value = false
+        viewModelScope.launch { prefsRepo.setHideBalances(enabled) }
+    }
+
+    fun toggleSessionBalanceVisibility() {
+        balanceVisibilityToggled.value = !balanceVisibilityToggled.value
     }
 
     fun setAutoSyncEnabled(enabled: Boolean) {

@@ -59,19 +59,23 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.local.entity.LoanDueEntity
 import com.example.data.local.entity.WalletEntity
 import com.example.data.model.LoanCategory
 import com.example.data.model.LoanDirection
+import com.example.data.model.LoanStatus
 import com.example.ui.theme.LocalFinanceColors
 import com.example.ui.theme.MonoFigureLarge
 import com.example.ui.theme.MonoFigureSmall
 import com.example.util.FinanceFormatters
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LoanEntryWorkflowSheet(
     wallets: List<WalletEntity>,
     currencySymbol: String,
+    initialLoan: LoanDueEntity? = null,
     onDismiss: () -> Unit,
     onSave: (
         direction: LoanDirection,
@@ -86,18 +90,41 @@ fun LoanEntryWorkflowSheet(
 ) {
     val financeColors = LocalFinanceColors.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val isEditing = initialLoan != null
 
-    var step by remember { mutableIntStateOf(0) } // 0 = Category/Direction/Amount, 1 = Details/Wallet, 2 = Preview
-    var category by remember { mutableStateOf(LoanCategory.PERSONAL) }
-    var direction by remember { mutableStateOf(LoanDirection.LENT) }
-    var amountExpr by remember { mutableStateOf("") }
-    var timestampMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    var isCustomDateSelected by remember { mutableStateOf(false) }
+    var step by remember(initialLoan?.id) { mutableIntStateOf(0) } // 0 = Category/Direction/Amount, 1 = Details/Wallet, 2 = Preview
+    var category by remember(initialLoan?.id) {
+        mutableStateOf(
+            if (initialLoan != null) LoanCategory.fromRaw(initialLoan.category) else LoanCategory.PERSONAL
+        )
+    }
+    var direction by remember(initialLoan?.id) {
+        mutableStateOf(
+            if (initialLoan != null) LoanDirection.fromRaw(initialLoan.direction) else LoanDirection.LENT
+        )
+    }
+    var amountExpr by remember(initialLoan?.id) {
+        mutableStateOf(
+            if (initialLoan != null && initialLoan.principalCents > 0L) {
+                formatLoanEditableCents(initialLoan.principalCents)
+            } else {
+                ""
+            }
+        )
+    }
+    var timestampMillis by remember(initialLoan?.id) {
+        mutableLongStateOf(initialLoan?.createdAtMillis ?: System.currentTimeMillis())
+    }
+    var isCustomDateSelected by remember(initialLoan?.id) { mutableStateOf(isEditing) }
 
-    var counterparty by remember { mutableStateOf("") }
-    var affectWallet by remember { mutableStateOf(wallets.isNotEmpty()) }
-    var selectedWalletId by remember { mutableLongStateOf(wallets.firstOrNull()?.id ?: 0L) }
-    var note by remember { mutableStateOf("") }
+    var counterparty by remember(initialLoan?.id) { mutableStateOf(initialLoan?.counterparty.orEmpty()) }
+    var affectWallet by remember(initialLoan?.id) {
+        mutableStateOf(initialLoan?.affectWallet ?: wallets.isNotEmpty())
+    }
+    var selectedWalletId by remember(initialLoan?.id, wallets) {
+        mutableLongStateOf(initialLoan?.walletId ?: wallets.firstOrNull()?.id ?: 0L)
+    }
+    var note by remember(initialLoan?.id) { mutableStateOf(initialLoan?.note.orEmpty()) }
 
     var showDateTimeDialog by remember { mutableStateOf(false) }
     var errorText by remember { mutableStateOf<String?>(null) }
@@ -109,13 +136,17 @@ fun LoanEntryWorkflowSheet(
     val selectedWallet = wallets.firstOrNull { it.id == selectedWalletId }
 
     val headerTitle = when (step) {
-        0 -> "Add Loan/Due"
-        1 -> "Loan Details"
-        else -> "Confirm Loan/Due"
+        0 -> if (isEditing) "Edit Loan/Due" else "Add Loan/Due"
+        1 -> if (isEditing) "Edit Details" else "Loan Details"
+        else -> if (isEditing) "Confirm Changes" else "Confirm Loan/Due"
     }
 
-    val categoryOptions = remember {
-        listOf(LoanCategory.PERSONAL, LoanCategory.SHOP_DUE, LoanCategory.BANK)
+    val categoryOptions = remember(initialLoan?.category) {
+        if (initialLoan != null && LoanCategory.fromRaw(initialLoan.category) == LoanCategory.OTHERS) {
+            listOf(LoanCategory.PERSONAL, LoanCategory.SHOP_DUE, LoanCategory.BANK, LoanCategory.OTHERS)
+        } else {
+            listOf(LoanCategory.PERSONAL, LoanCategory.SHOP_DUE, LoanCategory.BANK)
+        }
     }
 
     val counterpartyPlaceholder = when (category) {
@@ -403,11 +434,16 @@ fun LoanEntryWorkflowSheet(
 
                     Button(
                         onClick = {
-                            if (evaluatedCents == null || evaluatedCents <= 0L) {
-                                errorText = "Enter an amount greater than zero."
-                            } else {
-                                errorText = null
-                                step = 1
+                            val minSettled = initialLoan?.settledCents ?: 0L
+                            when {
+                                evaluatedCents == null || evaluatedCents <= 0L ->
+                                    errorText = "Enter an amount greater than zero."
+                                isEditing && minSettled > 0L && evaluatedCents < minSettled ->
+                                    errorText = "Amount cannot be less than already paid (${FinanceFormatters.formatCents(minSettled, currencySymbol)})."
+                                else -> {
+                                    errorText = null
+                                    step = 1
+                                }
                             }
                         },
                         shape = RoundedCornerShape(24.dp),
@@ -480,6 +516,7 @@ fun LoanEntryWorkflowSheet(
                                 Spacer(modifier = Modifier.height(3.dp))
                                 Text(
                                     text = when {
+                                        isEditing -> "Locked while editing so existing wallet balances and ledger history stay intact"
                                         wallets.isEmpty() -> "No wallets available — loan will be tracked without wallet impact"
                                         affectWallet -> "Adds/deducts this loan amount in the selected wallet now"
                                         else -> "Off — won't affect any wallet balance or appear in Ledger History"
@@ -489,8 +526,8 @@ fun LoanEntryWorkflowSheet(
                                 )
                             }
                             Switch(
-                                checked = affectWallet && wallets.isNotEmpty(),
-                                enabled = wallets.isNotEmpty(),
+                                checked = if (isEditing) initialLoan!!.affectWallet else affectWallet && wallets.isNotEmpty(),
+                                enabled = !isEditing && wallets.isNotEmpty(),
                                 onCheckedChange = { affectWallet = it },
                                 colors = SwitchDefaults.colors(
                                     checkedThumbColor = Color.White,
@@ -501,7 +538,7 @@ fun LoanEntryWorkflowSheet(
                         }
                     }
 
-                    AnimatedVisibility(visible = affectWallet && wallets.isNotEmpty()) {
+                    AnimatedVisibility(visible = !isEditing && affectWallet && wallets.isNotEmpty()) {
                         Column(modifier = Modifier.fillMaxWidth()) {
                             Spacer(modifier = Modifier.height(14.dp))
                             Text(
@@ -668,7 +705,14 @@ fun LoanEntryWorkflowSheet(
                             PreviewRow("Category", category.label)
                             PreviewRow(
                                 label = "Wallet Balance",
-                                value = if (effectiveAffectWallet) {
+                                value = if (isEditing) {
+                                    if (initialLoan!!.affectWallet) {
+                                        val wName = selectedWallet?.name ?: "Linked wallet"
+                                        "$wName (unchanged)"
+                                    } else {
+                                        "No wallet impact"
+                                    }
+                                } else if (effectiveAffectWallet) {
                                     val sign = if (direction == LoanDirection.LENT) "-" else "+"
                                     "${selectedWallet!!.name} ($sign${FinanceFormatters.formatCents(principalCents, currencySymbol)})"
                                 } else {
@@ -677,8 +721,27 @@ fun LoanEntryWorkflowSheet(
                             )
                             PreviewRow(
                                 label = "Ledger History",
-                                value = if (effectiveAffectWallet) "Included" else "Hidden (Loan ledger only)"
+                                value = if (if (isEditing) initialLoan!!.affectWallet else effectiveAffectWallet) {
+                                    "Included"
+                                } else {
+                                    "Hidden (Loan ledger only)"
+                                }
                             )
+                            if (isEditing && initialLoan!!.settledCents > 0L) {
+                                val nextStatus = if (initialLoan.settledCents >= principalCents) {
+                                    LoanStatus.SETTLED
+                                } else {
+                                    LoanStatus.PARTIAL
+                                }
+                                PreviewRow(
+                                    label = "Already Paid",
+                                    value = FinanceFormatters.formatCents(initialLoan.settledCents, currencySymbol)
+                                )
+                                PreviewRow(
+                                    label = "Status",
+                                    value = nextStatus.label
+                                )
+                            }
                             if (note.isNotBlank()) {
                                 PreviewRow("Note", note.trim())
                             }
@@ -726,7 +789,7 @@ fun LoanEntryWorkflowSheet(
                         ) {
                             Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Confirm & Save", fontWeight = FontWeight.Bold)
+                            Text(if (isEditing) "Save Changes" else "Confirm & Save", fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -745,4 +808,10 @@ fun LoanEntryWorkflowSheet(
             }
         )
     }
+}
+
+private fun formatLoanEditableCents(cents: Long): String {
+    val whole = cents / 100L
+    val rem = cents % 100L
+    return if (rem == 0L) whole.toString() else String.format(Locale.US, "%.2f", cents / 100.0)
 }

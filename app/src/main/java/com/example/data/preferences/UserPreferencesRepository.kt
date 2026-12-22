@@ -29,7 +29,8 @@ data class UserPreferences(
     val lastBackupTimestampMillis: Long? = null,
     val lastBackupStatus: String? = null,
     val quickLogDefaultsSeeded: Boolean = false,
-    val showRecentInQuickLog: Boolean = true
+    val showRecentInQuickLog: Boolean = true,
+    val hideBalances: Boolean = false
 ) {
     val hasPendingLocalChanges: Boolean
         get() = lastLocalMutationMillis > lastSyncedCloudExportMillis
@@ -52,6 +53,7 @@ class UserPreferencesRepository(private val context: Context) {
         val LAST_BACKUP_STATUS = stringPreferencesKey("last_backup_status")
         val QUICK_LOG_DEFAULTS_SEEDED = booleanPreferencesKey("quick_log_defaults_seeded")
         val SHOW_RECENT_IN_QUICK_LOG = booleanPreferencesKey("show_recent_in_quick_log")
+        val HIDE_BALANCES = booleanPreferencesKey("hide_balances")
     }
 
     val preferencesFlow: Flow<UserPreferences> = appContext.ledgerDataStore.data.map { prefs ->
@@ -69,7 +71,8 @@ class UserPreferencesRepository(private val context: Context) {
             lastBackupTimestampMillis = prefs[Keys.LAST_BACKUP_TS],
             lastBackupStatus = prefs[Keys.LAST_BACKUP_STATUS],
             quickLogDefaultsSeeded = prefs[Keys.QUICK_LOG_DEFAULTS_SEEDED] ?: false,
-            showRecentInQuickLog = prefs[Keys.SHOW_RECENT_IN_QUICK_LOG] ?: true
+            showRecentInQuickLog = prefs[Keys.SHOW_RECENT_IN_QUICK_LOG] ?: true,
+            hideBalances = prefs[Keys.HIDE_BALANCES] ?: false
         )
     }
 
@@ -115,6 +118,10 @@ class UserPreferencesRepository(private val context: Context) {
 
     suspend fun setShowRecentInQuickLog(enabled: Boolean) {
         appContext.ledgerDataStore.edit { it[Keys.SHOW_RECENT_IN_QUICK_LOG] = enabled }
+    }
+
+    suspend fun setHideBalances(enabled: Boolean) {
+        appContext.ledgerDataStore.edit { it[Keys.HIDE_BALANCES] = enabled }
     }
 
     suspend fun setConnectedDriveEmail(email: String?) {

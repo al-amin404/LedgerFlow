@@ -39,6 +39,8 @@ import androidx.compose.material.icons.rounded.NightsStay
 import androidx.compose.material.icons.rounded.PieChart
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Sync
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WbSunny
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -93,10 +95,12 @@ fun OverviewScreen(
     onOpenGoals: () -> Unit,
     onOpenCategorySettings: () -> Unit,
     onEditUserName: () -> Unit,
+    onToggleBalanceVisibility: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val financeColors = LocalFinanceColors.current
     val currency = state.preferences.currencySymbol
+    val hideBalances = state.effectiveHideBalances
     val pagerState = rememberPagerState(pageCount = { 2 })
     var trendMode by remember { mutableIntStateOf(0) } // 0 = Week, 1 = Month
 
@@ -261,24 +265,29 @@ fun OverviewScreen(
                 ) {
                     HorizontalPager(
                         state = pagerState,
+                        verticalAlignment = Alignment.Top,
                         modifier = Modifier.fillMaxWidth()
                     ) { page ->
                         when (page) {
                             0 -> BalanceHeroCard(
                                 state = state,
                                 currency = currency,
+                                hideBalances = hideBalances,
                                 heroColor = financeColors.heroCard,
                                 incomeColor = financeColors.income,
                                 expenseColor = financeColors.expense,
-                                onEditUserName = onEditUserName
+                                onEditUserName = onEditUserName,
+                                onToggleBalanceVisibility = onToggleBalanceVisibility
                             )
                             else -> VaultSummaryHeroCard(
                                 state = state,
                                 currency = currency,
+                                hideBalances = hideBalances,
                                 heroColor = financeColors.heroCard,
                                 incomeColor = financeColors.income,
                                 expenseColor = financeColors.expense,
-                                onOpenLoans = onOpenLoans
+                                onOpenLoans = onOpenLoans,
+                                onToggleBalanceVisibility = onToggleBalanceVisibility
                             )
                         }
                     }
@@ -378,6 +387,7 @@ fun OverviewScreen(
                                 DarkWalletMiniCard(
                                     wallet = wallet,
                                     currency = currency,
+                                    hideBalances = hideBalances,
                                     cardColor = financeColors.heroCard,
                                     onClick = onOpenWalletSettings,
                                     modifier = Modifier.weight(1f)
@@ -392,6 +402,7 @@ fun OverviewScreen(
                                 DarkWalletMiniCard(
                                     wallet = wallet,
                                     currency = currency,
+                                    hideBalances = hideBalances,
                                     cardColor = financeColors.heroCard,
                                     onClick = onOpenWalletSettings,
                                     modifier = Modifier.width(172.dp)
@@ -540,10 +551,12 @@ fun OverviewScreen(
 private fun BalanceHeroCard(
     state: LedgerUiState,
     currency: String,
+    hideBalances: Boolean,
     heroColor: Color,
     incomeColor: Color,
     expenseColor: Color,
-    onEditUserName: () -> Unit
+    onEditUserName: () -> Unit,
+    onToggleBalanceVisibility: () -> Unit
 ) {
     val hour = remember { Calendar.getInstance().get(Calendar.HOUR_OF_DAY) }
     val isDay = hour in 6..17
@@ -551,9 +564,11 @@ private fun BalanceHeroCard(
     Card(
         shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(containerColor = heroColor),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(196.dp)
     ) {
-        Box(modifier = Modifier.fillMaxWidth()) {
+        Box(modifier = Modifier.fillMaxSize()) {
             Canvas(modifier = Modifier.matchParentSize()) {
                 drawCircle(
                     color = Color.White.copy(alpha = 0.04f),
@@ -568,20 +583,41 @@ private fun BalanceHeroCard(
             }
 
             Column(
+                verticalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(20.dp)
+                    .fillMaxSize()
+                    .padding(horizontal = 20.dp, vertical = 18.dp)
             ) {
                 Row(
-                    verticalAlignment = Alignment.Top,
+                    verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        text = "Total Balance",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = Color.White.copy(alpha = 0.78f)
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = "Total Balance",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Color.White.copy(alpha = 0.78f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        IconButton(
+                            onClick = onToggleBalanceVisibility,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("toggle_hide_balance_button")
+                        ) {
+                            Icon(
+                                imageVector = if (hideBalances) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                                contentDescription = if (hideBalances) "Show balances" else "Hide balances",
+                                tint = Color.White.copy(alpha = 0.82f),
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
 
                     Column(
                         horizontalAlignment = Alignment.End,
@@ -594,7 +630,8 @@ private fun BalanceHeroCard(
                             Text(
                                 text = FinanceFormatters.greetingForHour(hour),
                                 style = MaterialTheme.typography.labelSmall,
-                                color = Color.White.copy(alpha = 0.72f)
+                                color = Color.White.copy(alpha = 0.72f),
+                                maxLines = 1
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Icon(
@@ -624,15 +661,20 @@ private fun BalanceHeroCard(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = FinanceFormatters.formatCents(state.totalNetWorthCents, currency),
+                    text = FinanceFormatters.formatBalanceCents(
+                        cents = state.totalNetWorthCents,
+                        currencySymbol = currency,
+                        hideBalance = hideBalances
+                    ),
                     style = MonoFigureLarge.copy(fontSize = 30.sp),
                     fontWeight = FontWeight.Bold,
-                    color = Color.White
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.testTag("home_total_balance_text")
                 )
 
-                Spacer(modifier = Modifier.height(18.dp))
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(24.dp),
                     modifier = Modifier.fillMaxWidth()
@@ -645,7 +687,11 @@ private fun BalanceHeroCard(
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = FinanceFormatters.formatCents(state.monthlyIncomeCents, currency),
+                            text = FinanceFormatters.formatBalanceCents(
+                                cents = state.monthlyIncomeCents,
+                                currencySymbol = currency,
+                                hideBalance = hideBalances
+                            ),
                             style = MonoFigureSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = incomeColor,
@@ -661,7 +707,11 @@ private fun BalanceHeroCard(
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = FinanceFormatters.formatCents(state.monthlyExpenseCents, currency),
+                            text = FinanceFormatters.formatBalanceCents(
+                                cents = state.monthlyExpenseCents,
+                                currencySymbol = currency,
+                                hideBalance = hideBalances
+                            ),
                             style = MonoFigureSmall,
                             fontWeight = FontWeight.SemiBold,
                             color = expenseColor,
@@ -679,10 +729,12 @@ private fun BalanceHeroCard(
 private fun VaultSummaryHeroCard(
     state: LedgerUiState,
     currency: String,
+    hideBalances: Boolean,
     heroColor: Color,
     incomeColor: Color,
     expenseColor: Color,
-    onOpenLoans: () -> Unit
+    onOpenLoans: () -> Unit,
+    onToggleBalanceVisibility: () -> Unit
 ) {
     val totalSavings = state.savingsGoals.sumOf { it.savedCents }
     Card(
@@ -690,67 +742,141 @@ private fun VaultSummaryHeroCard(
         colors = CardDefaults.cardColors(containerColor = heroColor),
         modifier = Modifier
             .fillMaxWidth()
+            .height(196.dp)
             .clickable(onClick = onOpenLoans)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(20.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    text = "Savings & Loans Vault",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = Color.White.copy(alpha = 0.78f)
+        Box(modifier = Modifier.fillMaxSize()) {
+            Canvas(modifier = Modifier.matchParentSize()) {
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.04f),
+                    radius = size.height * 0.65f,
+                    center = Offset(size.width * 0.85f, size.height * 0.72f)
                 )
-                Icon(
-                    imageVector = Icons.Rounded.Handshake,
-                    contentDescription = null,
-                    tint = Color.White.copy(alpha = 0.8f),
-                    modifier = Modifier.size(18.dp)
+                drawCircle(
+                    color = Color.White.copy(alpha = 0.03f),
+                    radius = size.height * 0.45f,
+                    center = Offset(size.width * 0.65f, size.height * 0.9f)
                 )
             }
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = FinanceFormatters.formatCents(totalSavings, currency),
-                style = MonoFigureLarge.copy(fontSize = 30.sp),
-                fontWeight = FontWeight.Bold,
-                color = Color.White
-            )
-            Spacer(modifier = Modifier.height(18.dp))
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(24.dp),
-                modifier = Modifier.fillMaxWidth()
+
+            Column(
+                verticalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 20.dp, vertical = 18.dp)
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Receivable",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.7f)
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = FinanceFormatters.formatCents(state.totalReceivableCents, currency),
-                        style = MonoFigureSmall,
-                        color = incomeColor
-                    )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = "Savings & Loans Vault",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Color.White.copy(alpha = 0.78f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        IconButton(
+                            onClick = onToggleBalanceVisibility,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("vault_toggle_hide_balance_button")
+                        ) {
+                            Icon(
+                                imageVector = if (hideBalances) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                                contentDescription = if (hideBalances) "Show balances" else "Hide balances",
+                                tint = Color.White.copy(alpha = 0.82f),
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
+
+                    Column(horizontalAlignment = Alignment.End) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "Vault Overview",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White.copy(alpha = 0.72f),
+                                maxLines = 1
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Icon(
+                                imageVector = Icons.Rounded.Handshake,
+                                contentDescription = null,
+                                tint = Color.White.copy(alpha = 0.85f),
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                        Text(
+                            text = "Tap to open",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White.copy(alpha = 0.88f),
+                            maxLines = 1
+                        )
+                    }
                 }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Payable",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.7f)
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = FinanceFormatters.formatCents(state.totalPayableCents, currency),
-                        style = MonoFigureSmall,
-                        color = expenseColor
-                    )
+
+                Text(
+                    text = FinanceFormatters.formatBalanceCents(
+                        cents = totalSavings,
+                        currencySymbol = currency,
+                        hideBalance = hideBalances
+                    ),
+                    style = MonoFigureLarge.copy(fontSize = 30.sp),
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(24.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Receivable",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.7f)
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = FinanceFormatters.formatBalanceCents(
+                                cents = state.totalReceivableCents,
+                                currencySymbol = currency,
+                                hideBalance = hideBalances
+                            ),
+                            style = MonoFigureSmall,
+                            color = incomeColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Payable",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White.copy(alpha = 0.7f)
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = FinanceFormatters.formatBalanceCents(
+                                cents = state.totalPayableCents,
+                                currencySymbol = currency,
+                                hideBalance = hideBalances
+                            ),
+                            style = MonoFigureSmall,
+                            color = expenseColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }
@@ -761,6 +887,7 @@ private fun VaultSummaryHeroCard(
 private fun DarkWalletMiniCard(
     wallet: WalletEntity,
     currency: String,
+    hideBalances: Boolean,
     cardColor: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
@@ -804,9 +931,13 @@ private fun DarkWalletMiniCard(
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = FinanceFormatters.formatCents(wallet.balanceCents, currency),
+                    text = FinanceFormatters.formatBalanceCents(
+                        cents = wallet.balanceCents,
+                        currencySymbol = currency,
+                        hideBalance = hideBalances
+                    ),
                     style = MonoFigureSmall,
-                    color = if (wallet.balanceCents < 0) MaterialTheme.colorScheme.error else Color.White.copy(alpha = 0.9f),
+                    color = if (!hideBalances && wallet.balanceCents < 0) MaterialTheme.colorScheme.error else Color.White.copy(alpha = 0.9f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )

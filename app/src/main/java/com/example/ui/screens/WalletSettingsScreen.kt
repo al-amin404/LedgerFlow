@@ -381,6 +381,7 @@ fun WalletSettingsScreen(
                     ActiveWalletRowCard(
                         wallet = wallet,
                         currency = currency,
+                        hideBalances = state.effectiveHideBalances,
                         entryCount = entryCount,
                         canReorder = canReorder,
                         isReorderMode = isReorderMode,
@@ -496,6 +497,7 @@ fun WalletSettingsScreen(
                                 ArchivedWalletRowCard(
                                     wallet = wallet,
                                     currency = currency,
+                                    hideBalances = state.effectiveHideBalances,
                                     entryCount = entryCount,
                                     onRestore = { onUnarchiveWallet(wallet.id) },
                                     onRequestDelete = if (entryCount == 0) {
@@ -587,6 +589,7 @@ fun WalletSettingsScreen(
 private fun ActiveWalletRowCard(
     wallet: WalletEntity,
     currency: String,
+    hideBalances: Boolean,
     entryCount: Int,
     canReorder: Boolean,
     isReorderMode: Boolean,
@@ -712,7 +715,7 @@ private fun ActiveWalletRowCard(
                 }
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
-                    text = "Balance: ${FinanceFormatters.formatCents(wallet.balanceCents, currency)}",
+                    text = "Balance: ${FinanceFormatters.formatBalanceCents(wallet.balanceCents, currency, hideBalances)}",
                     style = MonoFigureSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
@@ -797,6 +800,7 @@ private fun ActiveWalletRowCard(
 private fun ArchivedWalletRowCard(
     wallet: WalletEntity,
     currency: String,
+    hideBalances: Boolean,
     entryCount: Int,
     onRestore: () -> Unit,
     onRequestDelete: (() -> Unit)?
@@ -866,7 +870,7 @@ private fun ArchivedWalletRowCard(
                 Spacer(modifier = Modifier.height(2.dp))
                 val entryLabel = "$entryCount ${if (entryCount == 1) "entry" else "entries"}"
                 Text(
-                    text = "${FinanceFormatters.formatCents(wallet.balanceCents, currency)} • $entryLabel",
+                    text = "${FinanceFormatters.formatBalanceCents(wallet.balanceCents, currency, hideBalances)} • $entryLabel",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,

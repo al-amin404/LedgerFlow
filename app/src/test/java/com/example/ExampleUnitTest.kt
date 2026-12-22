@@ -771,6 +771,15 @@ class ExampleUnitTest {
         val missingApk = GitHubUpdateManager.parseLatestRelease(noApkJson, "1.2.0")
         assertTrue(missingApk is UpdateCheckOutcome.Error)
     }
+
+    @Test
+    fun `balance masking helper formats hidden and visible values cleanly`() {
+        assertEquals("$ ••••", FinanceFormatters.formatBalanceCents(1250_50L, "$", hideBalance = true))
+        assertEquals("৳••••", FinanceFormatters.formatBalanceCents(-500_00L, "৳", hideBalance = true, spaceAfterSymbol = false))
+        assertEquals("$ 1,250.50", FinanceFormatters.formatBalanceCents(1250_50L, "$", hideBalance = false))
+        assertEquals("+$ 20.00", FinanceFormatters.formatBalanceCents(20_00L, "$", hideBalance = false, showPlus = true))
+        assertEquals("-$ 42.00", FinanceFormatters.formatBalanceCents(-42_00L, "$", hideBalance = false))
+    }
 }
 
 

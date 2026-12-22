@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -50,9 +51,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,13 +71,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import androidx.navigation.NavDestination.Companion.hasRoute
-import androidx.navigation.NavGraph.Companion.findStartDestination
-import androidx.navigation.compose.NavHost
-import androidx.navigation.compose.composable
-import androidx.navigation.compose.currentBackStackEntryAsState
-import androidx.navigation.compose.rememberNavController
-import androidx.navigation.toRoute
 import com.example.cloud.GoogleDriveBackupManager
 import com.example.data.local.LedgerFlowDatabase
 import com.example.data.local.entity.LoanDueEntity
@@ -86,7 +82,7 @@ import com.example.data.preferences.UserPreferencesRepository
 import com.example.data.repository.LedgerRepository
 import com.example.export.ReportExporter
 import com.example.security.BiometricAuthHelper
-import com.example.ui.components.BudgetEditorDialog
+import com.example.ui.components.BudgetEditorWorkflowSheet
 import com.example.ui.components.CurrencyPickerDialog
 import com.example.ui.components.DriveSetupDiagnosticSheet
 import com.example.ui.components.FloatingPillNavBar
@@ -94,7 +90,7 @@ import com.example.ui.components.GoalEditorWorkflowSheet
 import com.example.ui.components.GoalFundsSheet
 import com.example.ui.components.GoalManageSheet
 import com.example.ui.components.LoanEntryWorkflowSheet
-import com.example.ui.components.LoanPaymentDialog
+import com.example.ui.components.LoanPaymentWorkflowSheet
 import com.example.ui.components.NewEntryWorkflowSheet
 import com.example.ui.components.PillNavTab
 import com.example.ui.components.QuickActionsSheet
@@ -245,7 +241,8 @@ private fun LedgerFlowScaffold(
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    val navController = rememberNavController()
+    val backStack = remember { mutableStateListOf<Any>(OverviewRoute) }
+    val saveableStateHolder = rememberSaveableStateHolder()
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
 
@@ -263,6 +260,7 @@ private fun LedgerFlowScaffold(
     var fundsIsWithdraw by remember { mutableStateOf(false) }
     var pendingDeleteGoal by remember { mutableStateOf<SavingsGoalEntity?>(null) }
     var showLoanDialog by remember { mutableStateOf(false) }
+    var editingLoan by remember { mutableStateOf<LoanDueEntity?>(null) }
     var payingLoan by remember { mutableStateOf<LoanDueEntity?>(null) }
     var showCurrencyPicker by remember { mutableStateOf(false) }
     var showUserNameDialog by remember { mutableStateOf(false) }
@@ -386,26 +384,54 @@ private fun LedgerFlowScaffold(
         )
     }
 
-    val navBackStackEntry by navController.currentBackStackEntryAsState()
-    val currentDestination = navBackStackEntry?.destination
+    fun stateKeyFor(route: Any): String = when (route) {
+        is TransactionDetailsRoute -> "tx_${route.txId}"
+        else -> route::class.simpleName ?: route.toString()
+    }
+
+    val currentRoute = backStack.lastOrNull() ?: OverviewRoute
     val activeTopTabIndex = topTabs.indexOfFirst { tab ->
-        currentDestination?.hasRoute(tab.route::class) == true
+        currentRoute::class == tab.route::class
     }
     val isTopLevelRoute = activeTopTabIndex >= 0
 
     fun navigateToTopTab(route: Any) {
-        navController.navigate(route) {
-            popUpTo(navController.graph.findStartDestination().id) {
-                saveState = true
-            }
-            launchSingleTop = true
-            restoreState = true
+        if (currentRoute::class == route::class) return
+        val topLevelClasses = topTabs.map { it.route::class }.toSet()
+        backStack
+            .filter { it::class !in topLevelClasses }
+            .forEach { saveableStateHolder.removeState(stateKeyFor(it)) }
+        backStack.clear()
+        if (route::class == OverviewRoute::class) {
+            backStack.add(OverviewRoute)
+        } else {
+            backStack.add(OverviewRoute)
+            backStack.add(route)
         }
+    }
+
+    fun navigateTo(route: Any) {
+        if (backStack.lastOrNull() == route) return
+        backStack.add(route)
+    }
+
+    fun popBack() {
+        if (backStack.size > 1) {
+            val removed = backStack.removeAt(backStack.lastIndex)
+            val topLevelClasses = topTabs.map { it.route::class }.toSet()
+            if (removed::class !in topLevelClasses) {
+                saveableStateHolder.removeState(stateKeyFor(removed))
+            }
+        }
+    }
+
+    BackHandler(enabled = backStack.size > 1) {
+        popBack()
     }
 
     fun openQuickActions() {
         if (state.wallets.isEmpty()) {
-            navController.navigate(WalletSettingsRoute)
+            navigateTo(WalletSettingsRoute)
             coroutineScope.launch {
                 snackbarHostState.showSnackbar("Create a wallet first to log transactions")
             }
@@ -463,213 +489,214 @@ private fun LedgerFlowScaffold(
                         }
                     }
 
-                    NavHost(
-                        navController = navController,
-                        startDestination = OverviewRoute,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        composable<OverviewRoute> {
-                            OverviewScreen(
-                                state = state,
-                                onOpenSettings = { navController.navigate(SettingsRoute) },
-                                onSyncNow = { viewModel.syncNowWithDrive(activity) },
-                                onOpenWalletSettings = { navController.navigate(WalletSettingsRoute) },
-                                onOpenInsights = { navigateToTopTab(InsightsRoute) },
-                                onOpenLoans = { navigateToTopTab(VaultRoute) },
-                                onOpenGoals = { navController.navigate(SavingsGoalsRoute) },
-                                onOpenCategorySettings = { navController.navigate(CategorySettingsRoute) },
-                                onEditUserName = { showUserNameDialog = true }
-                            )
-                        }
+                    Box(modifier = Modifier.weight(1f)) {
+                        saveableStateHolder.SaveableStateProvider(key = stateKeyFor(currentRoute)) {
+                            when (val route = currentRoute) {
+                                OverviewRoute -> OverviewScreen(
+                                    state = state,
+                                    onOpenSettings = { navigateTo(SettingsRoute) },
+                                    onSyncNow = { viewModel.syncNowWithDrive(activity) },
+                                    onOpenWalletSettings = { navigateTo(WalletSettingsRoute) },
+                                    onOpenInsights = { navigateToTopTab(InsightsRoute) },
+                                    onOpenLoans = { navigateToTopTab(VaultRoute) },
+                                    onOpenGoals = { navigateTo(SavingsGoalsRoute) },
+                                    onOpenCategorySettings = { navigateTo(CategorySettingsRoute) },
+                                    onEditUserName = { showUserNameDialog = true },
+                                    onToggleBalanceVisibility = viewModel::toggleSessionBalanceVisibility
+                                )
 
-                        composable<HistoryRoute> {
-                            HistoryScreen(
-                                state = state,
-                                onSelectPeriod = viewModel::selectHistoryPeriod,
-                                onApplyAdvancedFilters = viewModel::applyAdvancedFilters,
-                                onResetAdvancedFilters = viewModel::resetAdvancedFilters,
-                                onSelectTxTypeFilter = viewModel::selectTxTypeFilter,
-                                onTransactionClick = { tx ->
-                                    navController.navigate(TransactionDetailsRoute(tx.id))
-                                },
-                                onExportClick = { navigateToTopTab(InsightsRoute) }
-                            )
-                        }
+                                HistoryRoute -> HistoryScreen(
+                                    state = state,
+                                    onSelectPeriod = viewModel::selectHistoryPeriod,
+                                    onApplyAdvancedFilters = viewModel::applyAdvancedFilters,
+                                    onResetAdvancedFilters = viewModel::resetAdvancedFilters,
+                                    onSelectTxTypeFilter = viewModel::selectTxTypeFilter,
+                                    onTransactionClick = { tx ->
+                                        navigateTo(TransactionDetailsRoute(tx.id))
+                                    },
+                                    onExportClick = { navigateToTopTab(InsightsRoute) }
+                                )
 
-                        composable<InsightsRoute> {
-                            InsightsScreen(
-                                state = state,
-                                onShiftMonth = viewModel::shiftMonth,
-                                onAddBudgetClick = { showBudgetDialog = true },
-                                onDeleteBudgetClick = viewModel::deleteBudget,
-                                onShareCsv = viewModel::shareCsvReport,
-                                onSaveCsv = {
-                                    createCsvLauncher.launch("HisabBee_Report_${state.selectedMonthKey}.csv")
-                                },
-                                onSharePdf = viewModel::sharePdfReport,
-                                onSavePdf = {
-                                    createPdfLauncher.launch("HisabBee_Statement_${state.selectedMonthKey}.pdf")
-                                }
-                            )
-                        }
-
-                        composable<VaultRoute> {
-                            VaultScreen(
-                                state = state,
-                                onAddSavingsGoal = {
-                                    editingGoal = null
-                                    showGoalEditorSheet = true
-                                },
-                                onEditGoal = { goal ->
-                                    editingGoal = goal
-                                    showGoalEditorSheet = true
-                                },
-                                onContributeGoal = { goal ->
-                                    fundsGoalId = goal.id
-                                    fundsIsWithdraw = false
-                                },
-                                onManageGoal = { goal ->
-                                    managingGoalId = goal.id
-                                },
-                                onAddLoanDue = { showLoanDialog = true },
-                                onRecordLoanPayment = { loan -> payingLoan = loan },
-                                onDeleteLoanDue = viewModel::deleteLoanDue
-                            )
-                        }
-
-                        composable<SettingsRoute> {
-                            val bioAvailability = remember(context) {
-                                BiometricAuthHelper.checkAvailability(context)
-                            }
-                            SettingsScreen(
-                                state = state,
-                                biometricAvailability = bioAvailability,
-                                onBack = { navController.popBackStack() },
-                                onEditUserName = { showUserNameDialog = true },
-                                onOpenCategorySettings = { navController.navigate(CategorySettingsRoute) },
-                                onOpenWalletSettings = { navController.navigate(WalletSettingsRoute) },
-                                onOpenQuickLogSettings = { navController.navigate(QuickLogSettingsRoute) },
-                                onOpenSavingsGoals = { navController.navigate(SavingsGoalsRoute) },
-                                onOpenBudgets = { navigateToTopTab(InsightsRoute) },
-                                onOpenCurrencyPicker = { showCurrencyPicker = true },
-                                onThemeModeChange = viewModel::setThemeMode,
-                                onBiometricToggle = { enabled ->
-                                    if (enabled) {
-                                        BiometricAuthHelper.authenticate(
-                                            activity = activity,
-                                            title = "Enable Biometric Lock",
-                                            subtitle = "Verify your identity to protect HisabBee",
-                                            onSuccess = {
-                                                onBiometricEnabledFirstTime()
-                                                viewModel.setBiometricLockEnabled(true)
-                                            },
-                                            onError = { /* keep disabled */ }
-                                        )
-                                    } else {
-                                        viewModel.setBiometricLockEnabled(false)
+                                InsightsRoute -> InsightsScreen(
+                                    state = state,
+                                    onShiftMonth = viewModel::shiftMonth,
+                                    onAddBudgetClick = { showBudgetDialog = true },
+                                    onDeleteBudgetClick = viewModel::deleteBudget,
+                                    onShareCsv = viewModel::shareCsvReport,
+                                    onSaveCsv = {
+                                        createCsvLauncher.launch("HisabBee_Report_${state.selectedMonthKey}.csv")
+                                    },
+                                    onSharePdf = viewModel::sharePdfReport,
+                                    onSavePdf = {
+                                        createPdfLauncher.launch("HisabBee_Statement_${state.selectedMonthKey}.pdf")
                                     }
-                                },
-                                onConnectDrive = { viewModel.connectGoogleDrive(activity) },
-                                onDisconnectDrive = viewModel::disconnectGoogleDrive,
-                                onOpenDriveSetup = {
-                                    closeSetupSheetOnConnect = false
-                                    showDriveSetupSheet = true
-                                },
-                                onAutoSyncToggle = viewModel::setAutoSyncEnabled,
-                                onSyncNow = { viewModel.syncNowWithDrive(activity) },
-                                onRestoreFromDrive = { viewModel.fetchBackupFromDrive(activity) },
-                                onExportLocalJson = {
-                                    createJsonLauncher.launch("HisabBee_Backup_${System.currentTimeMillis()}.json")
-                                },
-                                onImportLocalJson = {
-                                    openJsonLauncher.launch(arrayOf("application/json", "*/*"))
-                                },
-                                onSavePdf = {
-                                    createPdfLauncher.launch("HisabBee_Statement_${state.selectedMonthKey}.pdf")
-                                },
-                                onSaveCsv = {
-                                    createCsvLauncher.launch("HisabBee_Report_${state.selectedMonthKey}.csv")
-                                },
-                                onCheckForUpdates = viewModel::checkForUpdates,
-                                onViewAvailableUpdate = viewModel::openAvailableUpdateDialog
-                            )
-                        }
+                                )
 
-                        composable<WalletSettingsRoute> {
-                            WalletSettingsScreen(
-                                state = state,
-                                onBack = { navController.popBackStack() },
-                                onSaveWallet = viewModel::saveWallet,
-                                onReorderWallets = viewModel::reorderWallets,
-                                onDeleteWallet = viewModel::deleteWallet,
-                                onUnarchiveWallet = viewModel::unarchiveWallet
-                            )
-                        }
+                                VaultRoute -> VaultScreen(
+                                    state = state,
+                                    onAddSavingsGoal = {
+                                        editingGoal = null
+                                        showGoalEditorSheet = true
+                                    },
+                                    onEditGoal = { goal ->
+                                        editingGoal = goal
+                                        showGoalEditorSheet = true
+                                    },
+                                    onContributeGoal = { goal ->
+                                        fundsGoalId = goal.id
+                                        fundsIsWithdraw = false
+                                    },
+                                    onManageGoal = { goal ->
+                                        managingGoalId = goal.id
+                                    },
+                                    onAddLoanDue = {
+                                        editingLoan = null
+                                        showLoanDialog = true
+                                    },
+                                    onEditLoanDue = { loan ->
+                                        editingLoan = loan
+                                        showLoanDialog = true
+                                    },
+                                    onRecordLoanPayment = { loan -> payingLoan = loan },
+                                    onDeleteLoanDue = viewModel::deleteLoanDue
+                                )
 
-                        composable<CategorySettingsRoute> {
-                            CategorySettingsScreen(
-                                state = state,
-                                onBack = { navController.popBackStack() },
-                                onOpenWalletSettings = { navController.navigate(WalletSettingsRoute) },
-                                onAddCategory = viewModel::addCategory,
-                                onUpdateCategory = viewModel::updateCategory,
-                                onDeleteCategory = viewModel::deleteCategory
-                            )
-                        }
-
-                        composable<QuickLogSettingsRoute> {
-                            QuickLogSettingsScreen(
-                                state = state,
-                                onBack = { navController.popBackStack() },
-                                onSavePreset = viewModel::saveQuickLogPreset,
-                                onDeletePreset = viewModel::deleteQuickLogPreset,
-                                onReorderPresets = viewModel::reorderQuickLogPresets,
-                                onRestoreDefaults = viewModel::restoreDefaultQuickLogPresets,
-                                onToggleShowRecent = viewModel::setShowRecentInQuickLog
-                            )
-                        }
-
-                        composable<SavingsGoalsRoute> {
-                            SavingsGoalsScreen(
-                                state = state,
-                                onBack = { navController.popBackStack() },
-                                onAddGoal = {
-                                    editingGoal = null
-                                    showGoalEditorSheet = true
-                                },
-                                onEditGoal = { goal ->
-                                    editingGoal = goal
-                                    showGoalEditorSheet = true
-                                },
-                                onAddFunds = { goal ->
-                                    fundsGoalId = goal.id
-                                    fundsIsWithdraw = false
-                                },
-                                onManageGoal = { goal ->
-                                    managingGoalId = goal.id
+                                SettingsRoute -> {
+                                    val bioAvailability = remember(context) {
+                                        BiometricAuthHelper.checkAvailability(context)
+                                    }
+                                    SettingsScreen(
+                                        state = state,
+                                        biometricAvailability = bioAvailability,
+                                        onBack = { popBack() },
+                                        onEditUserName = { showUserNameDialog = true },
+                                        onOpenCategorySettings = { navigateTo(CategorySettingsRoute) },
+                                        onOpenWalletSettings = { navigateTo(WalletSettingsRoute) },
+                                        onOpenQuickLogSettings = { navigateTo(QuickLogSettingsRoute) },
+                                        onOpenSavingsGoals = { navigateTo(SavingsGoalsRoute) },
+                                        onOpenBudgets = { navigateToTopTab(InsightsRoute) },
+                                        onOpenCurrencyPicker = { showCurrencyPicker = true },
+                                        onThemeModeChange = viewModel::setThemeMode,
+                                        onBiometricToggle = { enabled ->
+                                            if (enabled) {
+                                                BiometricAuthHelper.authenticate(
+                                                    activity = activity,
+                                                    title = "Enable Biometric Lock",
+                                                    subtitle = "Verify your identity to protect HisabBee",
+                                                    onSuccess = {
+                                                        onBiometricEnabledFirstTime()
+                                                        viewModel.setBiometricLockEnabled(true)
+                                                    },
+                                                    onError = { /* keep disabled */ }
+                                                )
+                                            } else {
+                                                viewModel.setBiometricLockEnabled(false)
+                                            }
+                                        },
+                                        onHideBalancesToggle = viewModel::setHideBalances,
+                                        onConnectDrive = { viewModel.connectGoogleDrive(activity) },
+                                        onDisconnectDrive = viewModel::disconnectGoogleDrive,
+                                        onAutoSyncToggle = viewModel::setAutoSyncEnabled,
+                                        onSyncNow = { viewModel.syncNowWithDrive(activity) },
+                                        onRestoreFromDrive = { viewModel.fetchBackupFromDrive(activity) },
+                                        onExportLocalJson = {
+                                            createJsonLauncher.launch("HisabBee_Backup_${System.currentTimeMillis()}.json")
+                                        },
+                                        onImportLocalJson = {
+                                            openJsonLauncher.launch(arrayOf("application/json", "*/*"))
+                                        },
+                                        onSavePdf = {
+                                            createPdfLauncher.launch("HisabBee_Statement_${state.selectedMonthKey}.pdf")
+                                        },
+                                        onSaveCsv = {
+                                            createCsvLauncher.launch("HisabBee_Report_${state.selectedMonthKey}.csv")
+                                        },
+                                        onCheckForUpdates = viewModel::checkForUpdates,
+                                        onViewAvailableUpdate = viewModel::openAvailableUpdateDialog
+                                    )
                                 }
-                            )
-                        }
 
-                        composable<TransactionDetailsRoute> { backStack ->
-                            val route = backStack.toRoute<TransactionDetailsRoute>()
-                            val tx = state.transactions.firstOrNull { it.id == route.txId }
-                            TransactionDetailsScreen(
-                                tx = tx,
-                                wallets = state.allWallets,
-                                categories = state.categories,
-                                currencySymbol = state.preferences.currencySymbol,
-                                onBack = { navController.popBackStack() },
-                                onDelete = { target ->
-                                    viewModel.deleteTransaction(target)
-                                    navController.popBackStack()
-                                },
-                                onEdit = { target ->
-                                    editingTransaction = target
-                                    initialTxType = TransactionType.fromRaw(target.type)
-                                    showTxDialog = true
+                                WalletSettingsRoute -> WalletSettingsScreen(
+                                    state = state,
+                                    onBack = { popBack() },
+                                    onSaveWallet = viewModel::saveWallet,
+                                    onReorderWallets = viewModel::reorderWallets,
+                                    onDeleteWallet = viewModel::deleteWallet,
+                                    onUnarchiveWallet = viewModel::unarchiveWallet
+                                )
+
+                                CategorySettingsRoute -> CategorySettingsScreen(
+                                    state = state,
+                                    onBack = { popBack() },
+                                    onOpenWalletSettings = { navigateTo(WalletSettingsRoute) },
+                                    onAddCategory = viewModel::addCategory,
+                                    onUpdateCategory = viewModel::updateCategory,
+                                    onDeleteCategory = viewModel::deleteCategory
+                                )
+
+                                QuickLogSettingsRoute -> QuickLogSettingsScreen(
+                                    state = state,
+                                    onBack = { popBack() },
+                                    onSavePreset = viewModel::saveQuickLogPreset,
+                                    onDeletePreset = viewModel::deleteQuickLogPreset,
+                                    onReorderPresets = viewModel::reorderQuickLogPresets,
+                                    onRestoreDefaults = viewModel::restoreDefaultQuickLogPresets,
+                                    onToggleShowRecent = viewModel::setShowRecentInQuickLog
+                                )
+
+                                SavingsGoalsRoute -> SavingsGoalsScreen(
+                                    state = state,
+                                    onBack = { popBack() },
+                                    onAddGoal = {
+                                        editingGoal = null
+                                        showGoalEditorSheet = true
+                                    },
+                                    onEditGoal = { goal ->
+                                        editingGoal = goal
+                                        showGoalEditorSheet = true
+                                    },
+                                    onAddFunds = { goal ->
+                                        fundsGoalId = goal.id
+                                        fundsIsWithdraw = false
+                                    },
+                                    onManageGoal = { goal ->
+                                        managingGoalId = goal.id
+                                    }
+                                )
+
+                                is TransactionDetailsRoute -> {
+                                    val tx = state.transactions.firstOrNull { it.id == route.txId }
+                                    TransactionDetailsScreen(
+                                        tx = tx,
+                                        wallets = state.allWallets,
+                                        categories = state.categories,
+                                        currencySymbol = state.preferences.currencySymbol,
+                                        onBack = { popBack() },
+                                        onDelete = { target ->
+                                            viewModel.deleteTransaction(target)
+                                            popBack()
+                                        },
+                                        onEdit = { target ->
+                                            editingTransaction = target
+                                            initialTxType = TransactionType.fromRaw(target.type)
+                                            showTxDialog = true
+                                        }
+                                    )
                                 }
-                            )
+
+                                else -> OverviewScreen(
+                                    state = state,
+                                    onOpenSettings = { navigateTo(SettingsRoute) },
+                                    onSyncNow = { viewModel.syncNowWithDrive(activity) },
+                                    onOpenWalletSettings = { navigateTo(WalletSettingsRoute) },
+                                    onOpenInsights = { navigateToTopTab(InsightsRoute) },
+                                    onOpenLoans = { navigateToTopTab(VaultRoute) },
+                                    onOpenGoals = { navigateTo(SavingsGoalsRoute) },
+                                    onOpenCategorySettings = { navigateTo(CategorySettingsRoute) },
+                                    onEditUserName = { showUserNameDialog = true },
+                                    onToggleBalanceVisibility = viewModel::toggleSessionBalanceVisibility
+                                )
+                            }
                         }
                     }
                 }
@@ -707,7 +734,7 @@ private fun LedgerFlowScaffold(
             onSelectTransfer = {
                 showQuickActionsSheet = false
                 if (state.wallets.size < 2) {
-                    navController.navigate(WalletSettingsRoute)
+                    navigateTo(WalletSettingsRoute)
                     coroutineScope.launch {
                         snackbarHostState.showSnackbar("Add a second wallet to transfer between wallets")
                     }
@@ -735,7 +762,7 @@ private fun LedgerFlowScaffold(
             onDismiss = { showQuickLogSheet = false },
             onManagePresets = {
                 showQuickLogSheet = false
-                navController.navigate(QuickLogSettingsRoute)
+                navigateTo(QuickLogSettingsRoute)
             },
             onLogPreset = { walletId, preset ->
                 viewModel.addTransaction(
@@ -792,9 +819,10 @@ private fun LedgerFlowScaffold(
     }
 
     if (showBudgetDialog) {
-        BudgetEditorDialog(
+        BudgetEditorWorkflowSheet(
             monthLabel = FinanceFormatters.formatMonthLabel(state.selectedMonthKey),
             expenseCategories = state.expenseCategories,
+            existingBudgets = state.budgets,
             currencySymbol = state.preferences.currencySymbol,
             onDismiss = { showBudgetDialog = false },
             onSave = { category, limitCents ->
@@ -918,35 +946,43 @@ private fun LedgerFlowScaffold(
     }
 
     if (showLoanDialog) {
+        val currentEditingLoan = editingLoan
         LoanEntryWorkflowSheet(
             wallets = state.wallets,
             currencySymbol = state.preferences.currencySymbol,
-            onDismiss = { showLoanDialog = false },
+            initialLoan = currentEditingLoan,
+            onDismiss = {
+                showLoanDialog = false
+                editingLoan = null
+            },
             onSave = { direction, category, counterparty, principalCents, timestampMillis, affectWallet, walletId, note ->
                 viewModel.saveLoanDue(
+                    existingId = currentEditingLoan?.id ?: 0L,
                     direction = direction,
                     category = category,
                     counterparty = counterparty,
                     principalCents = principalCents,
-                    dueDateMillis = null,
+                    dueDateMillis = currentEditingLoan?.dueDateMillis,
                     note = note,
                     affectWallet = affectWallet,
                     walletId = walletId,
                     createdAtMillis = timestampMillis
                 )
                 showLoanDialog = false
+                editingLoan = null
             }
         )
     }
 
     payingLoan?.let { loan ->
-        LoanPaymentDialog(
+        LoanPaymentWorkflowSheet(
             loan = loan,
             wallets = state.wallets,
             currencySymbol = state.preferences.currencySymbol,
+            hideBalances = state.effectiveHideBalances,
             onDismiss = { payingLoan = null },
-            onRecordPayment = { paymentCents, walletId ->
-                viewModel.recordLoanPayment(loan.id, paymentCents, walletId)
+            onRecordPayment = { paymentCents, walletId, timestampMillis ->
+                viewModel.recordLoanPayment(loan.id, paymentCents, walletId, timestampMillis)
                 payingLoan = null
             }
         )

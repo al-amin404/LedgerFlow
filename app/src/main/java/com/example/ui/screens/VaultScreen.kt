@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Handshake
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
@@ -86,6 +87,7 @@ fun VaultScreen(
     onContributeGoal: (SavingsGoalEntity) -> Unit,
     onManageGoal: (SavingsGoalEntity) -> Unit,
     onAddLoanDue: () -> Unit,
+    onEditLoanDue: (LoanDueEntity) -> Unit,
     onRecordLoanPayment: (LoanDueEntity) -> Unit,
     onDeleteLoanDue: (Long) -> Unit,
     modifier: Modifier = Modifier
@@ -402,6 +404,7 @@ fun VaultScreen(
                             loan = loan,
                             linkedWalletName = if (loan.affectWallet) walletName else null,
                             currencySymbol = currency,
+                            onEdit = { onEditLoanDue(loan) },
                             onRecordPayment = { onRecordLoanPayment(loan) },
                             onDelete = { pendingDeleteLoan = loan }
                         )
@@ -499,6 +502,7 @@ private fun LoanDueCard(
     loan: LoanDueEntity,
     linkedWalletName: String?,
     currencySymbol: String,
+    onEdit: () -> Unit,
     onRecordPayment: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -635,7 +639,25 @@ private fun LoanDueCard(
                         )
                     }
                 }
-                IconButton(onClick = onDelete, modifier = Modifier.size(48.dp)) {
+                IconButton(
+                    onClick = onEdit,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("edit_loan_${loan.id}")
+                ) {
+                    Icon(
+                        Icons.Rounded.Edit,
+                        contentDescription = "Edit loan record",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                IconButton(
+                    onClick = onDelete,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("delete_loan_${loan.id}")
+                ) {
                     Icon(
                         Icons.Rounded.DeleteOutline,
                         contentDescription = "Delete loan record",

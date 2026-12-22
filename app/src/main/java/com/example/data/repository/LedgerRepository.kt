@@ -352,7 +352,26 @@ class LedgerRepository(private val db: LedgerFlowDatabase) {
                     )
                 }
             } else {
-                loanDueDao.update(loan)
+                val existing = loanDueDao.getLoanById(loan.id)
+                if (existing != null) {
+                    val preservedSettled = existing.settledCents.coerceAtMost(loan.principalCents)
+                    val recomputedStatus = when {
+                        preservedSettled >= loan.principalCents -> LoanStatus.SETTLED.name
+                        preservedSettled > 0L -> LoanStatus.PARTIAL.name
+                        else -> LoanStatus.ACTIVE.name
+                    }
+                    loanDueDao.update(
+                        loan.copy(
+                            settledCents = preservedSettled,
+                            dueDateMillis = loan.dueDateMillis ?: existing.dueDateMillis,
+                            status = recomputedStatus,
+                            affectWallet = existing.affectWallet,
+                            walletId = existing.walletId
+                        )
+                    )
+                } else {
+                    loanDueDao.update(loan)
+                }
             }
         }
     }
@@ -360,7 +379,8 @@ class LedgerRepository(private val db: LedgerFlowDatabase) {
     suspend fun recordLoanPayment(
         loanId: Long,
         paymentCents: Long,
-        walletId: Long?
+        walletId: Long?,
+        timestampMillis: Long = System.currentTimeMillis()
     ) {
         db.withTransaction {
             val loan = loanDueDao.getLoanById(loanId) ?: return@withTransaction
@@ -388,7 +408,7 @@ class LedgerRepository(private val db: LedgerFlowDatabase) {
                         category = if (isLent) "Due Collected" else "Loan Repayment",
                         amountCents = paymentCents,
                         note = if (isLent) "Received from ${loan.counterparty}" else "Paid to ${loan.counterparty}",
-                        timestampMillis = System.currentTimeMillis()
+                        timestampMillis = timestampMillis
                     )
                 )
             }

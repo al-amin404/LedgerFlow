@@ -35,7 +35,6 @@ import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.FileUpload
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Flag
-import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PictureAsPdf
@@ -44,6 +43,7 @@ import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.TableChart
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -91,9 +91,9 @@ fun SettingsScreen(
     onOpenCurrencyPicker: () -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit,
     onBiometricToggle: (Boolean) -> Unit,
+    onHideBalancesToggle: (Boolean) -> Unit,
     onConnectDrive: () -> Unit,
     onDisconnectDrive: () -> Unit,
-    onOpenDriveSetup: () -> Unit,
     onAutoSyncToggle: (Boolean) -> Unit,
     onSyncNow: () -> Unit,
     onRestoreFromDrive: () -> Unit,
@@ -372,6 +372,44 @@ fun SettingsScreen(
                 }
             }
 
+            // Hide Balances Privacy Card
+            item {
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, financeColors.cardBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.VisibilityOff,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Hide Balances", style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = "Mask Home card and wallet balances until you tap the eye icon",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Switch(
+                            checked = prefs.hideBalances,
+                            onCheckedChange = onHideBalancesToggle,
+                            modifier = Modifier.testTag("hide_balances_toggle")
+                        )
+                    }
+                }
+            }
+
             // Google Drive Multi-Device Auto-Sync
             item {
                 Card(
@@ -534,19 +572,6 @@ fun SettingsScreen(
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("Disconnect Google Drive")
                             }
-                        }
-
-                        OutlinedButton(
-                            onClick = onOpenDriveSetup,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("drive_setup_diagnostic_button")
-                        ) {
-                            Icon(Icons.Rounded.Key, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = if (state.driveSetupError != null) "Fix Setup & View Live SHA-1" else "Setup Guide & Live SHA-1"
-                            )
                         }
                     }
                 }

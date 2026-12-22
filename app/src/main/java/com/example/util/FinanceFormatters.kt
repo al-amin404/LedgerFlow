@@ -32,6 +32,23 @@ object FinanceFormatters {
         }
     }
 
+    const val HIDDEN_BALANCE_MASK = "••••"
+
+    fun formatBalanceCents(
+        cents: Long,
+        currencySymbol: String,
+        hideBalance: Boolean,
+        showPlus: Boolean = false,
+        spaceAfterSymbol: Boolean = true
+    ): String {
+        return if (hideBalance) {
+            val sep = if (spaceAfterSymbol) " " else ""
+            "$currencySymbol$sep$HIDDEN_BALANCE_MASK"
+        } else {
+            formatCents(cents, currencySymbol, showPlus, spaceAfterSymbol)
+        }
+    }
+
     fun formatCompactCents(cents: Long, currencySymbol: String): String {
         val absVal = abs(cents) / 100.0
         val prefix = if (cents < 0) "-" else ""
